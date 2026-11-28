@@ -310,21 +310,40 @@ endif()
 target_link_libraries(AudioCollabSyncAndClipperTest PRIVATE DocumentCore tinta_nucleo)
 add_test(NAME AudioCollabSyncAndClipperTest COMMAND AudioCollabSyncAndClipperTest "${CMAKE_CURRENT_BINARY_DIR}/m6_m7_m8_report.json")
 
-add_executable(Full987MatrixComplianceTest tests/full_987_matrix_compliance_test.cpp)
-target_compile_definitions(Full987MatrixComplianceTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+# Validador de formato de la matriz de 987 requisitos (SOLO valida esquema, IDs y estados;
+# no ejecuta las 987 funciones en la aplicacion).
+add_executable(MatrixCsvFormatTest tests/matrix_csv_format_test.cpp)
+target_compile_definitions(MatrixCsvFormatTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
-    target_compile_options(Full987MatrixComplianceTest PRIVATE /W4 /utf-8 /EHsc)
+    target_compile_options(MatrixCsvFormatTest PRIVATE /W4 /utf-8 /EHsc)
 endif()
-target_link_libraries(Full987MatrixComplianceTest PRIVATE DocumentCore tinta_nucleo)
-set(CUADERNU_MATRIX_CSV "" CACHE FILEPATH "Canonical CuadernU tracking CSV for the metadata test")
-if(CUADERNU_MATRIX_CSV)
-    if(NOT EXISTS "${CUADERNU_MATRIX_CSV}" OR IS_DIRECTORY "${CUADERNU_MATRIX_CSV}")
-        message(FATAL_ERROR "CUADERNU_MATRIX_CSV must point to the canonical CSV")
-    endif()
-    add_test(NAME Full987MatrixComplianceTest
-        COMMAND Full987MatrixComplianceTest "${CUADERNU_MATRIX_CSV}")
-    set_tests_properties(Full987MatrixComplianceTest PROPERTIES LABELS "tracking")
+target_link_libraries(MatrixCsvFormatTest PRIVATE DocumentCore)
+set(CUADERNU_MATRIX_CSV "" CACHE FILEPATH "Optional override CSV for MatrixCsvFormatTest (defaults to docs/matriz/matriz_987.csv)")
+if(CUADERNU_MATRIX_CSV STREQUAL "")
+    set(_cuadernu_effective_matrix_csv "${CMAKE_CURRENT_SOURCE_DIR}/../docs/matriz/matriz_987.csv")
+else()
+    set(_cuadernu_effective_matrix_csv "${CUADERNU_MATRIX_CSV}")
 endif()
+if(EXISTS "${_cuadernu_effective_matrix_csv}" AND NOT IS_DIRECTORY "${_cuadernu_effective_matrix_csv}")
+    add_test(NAME MatrixCsvFormatTest
+        COMMAND MatrixCsvFormatTest "${_cuadernu_effective_matrix_csv}")
+    set_tests_properties(MatrixCsvFormatTest PROPERTIES LABELS "tracking")
+endif()
+
+# Banco de medicion real de Fase 0 (latencia de tinta, RAM/CPU en reposo, PDF 500p, arranque)
+add_executable(CuadernuBench
+    tests/bench/bench_main.cpp
+    tests/bench/ink_latency_bench.cpp
+    tests/bench/resource_bench.cpp
+    tests/bench/startup_bench.cpp
+)
+target_compile_definitions(CuadernuBench PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(CuadernuBench PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CuadernuBench PRIVATE DocumentCore tinta_nucleo psapi)
+add_dependencies(CuadernuBench CuadernU)
+add_test(NAME CuadernuBenchSelfTest COMMAND CuadernuBench --self-test)
 
 add_executable(RealE2EClosureTest tests/real_e2e_closure_test.cpp)
 target_compile_definitions(RealE2EClosureTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)

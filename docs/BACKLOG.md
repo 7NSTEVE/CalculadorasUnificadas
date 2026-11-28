@@ -201,11 +201,12 @@
 - **M-1. Respaldo.** La fase 1 de concentración y el tutor ya están en GitHub (repo público) desde el 27-nov. Los commits nuevos de `main` siguen solo en este PC: hay que decidir si se suben y si se borra de GitHub la rama `feat/tutor-reposicion-ii-2026`.
 - **M-2. Trabajo sin revisar.** Los 24 archivos del 26-nov (MCP, TEC Digital, tutor, WebView2) quedaron guardados tal cual en `main`; hay que revisarlos y probarlos.
 - **M-3. Pruebas en rojo.** PrintoutTest y RealE2EClosureTest fallaban en la última corrida (26-nov, 23:24).
-- **M-4. Pruebas que no prueban.**
-  - `Full987MatrixComplianceTest` solo valida el CSV; hay que renombrarla o decirlo en su salida.
-  - Quitar el respaldo «HIO» de `studio/tests/knowledge_graph_and_bases_test.cpp:900`.
-  - Las pruebas de rendimiento buscan texto en el código (`studio/tests/perf_and_rich_media_test.cpp:208-218`).
-- **M-5. CI.** El CI no compila CuadernU para Windows (`CMakeLists.txt:13`).
+- **M-4. Pruebas que no prueban.** · **Hecha (Fase 0, 28-nov-2026)**
+  - `Full987MatrixComplianceTest` renombrada a `MatrixCsvFormatTest` (`studio/tests/matrix_csv_format_test.cpp`), apuntando a `docs/matriz/matriz_987.csv`, con salida explícita de que solo valida formato y 4 pruebas negativas.
+  - Quitado el respaldo sintético «HIO» de `studio/tests/knowledge_graph_and_bases_test.cpp` (ahora exige reconocimiento real cuando hay paquetes WinRT OCR/HTR y añade caso negativo de trazos vacíos).
+  - Reemplazadas las búsquedas de texto en `studio/tests/perf_and_rich_media_test.cpp` por mediciones reales de `PageRenderCache` LRU, render D2D de 100 trazos y consulta Quadtree de 10k objetos.
+- **M-5. CI.** · **Hecha en configuración (Fase 0, 28-nov-2026); pendiente de primera corrida en GitHub Actions tras push**
+  - Añadido job `cuadernu-studio-windows` en `.github/workflows/ci.yml` (vcpkg `zlib` + `nlohmann-json`, compilación Release en `build/studio-x64`, `ctest`, `CuadernuBench --quick` y puerta de higiene) y `enable_testing()` bajo `CU_BUILD_STUDIO` en `CMakeLists.txt`.
 - **M-6. Tutor portable.** El tutor busca Python en `D:\DevTools` (`studio/tutor/tutor_sidecar_bridge.cpp:47-73`).
 - **M-7. Copia paralela del proyecto.** `E:\Proyectos\CuadernU` es otra copia entera, con su propio Git, que se usó la noche del 26-nov; de ahí corre un servidor MCP (`tec_matricula_mcp_server.py`). Rompe la regla 1 de AGENTS.md: hay que decidir qué rescatar y archivarla.
 - **M-8. Carpetas sueltas en `build/`.** Además de `studio-x64` hay 9 carpetas de otras sesiones: calculadora, auditorías y tutor (`tutor-auditoria-ii-2026` pesa 471 MB). Hay que decidir cuáles se quedan.

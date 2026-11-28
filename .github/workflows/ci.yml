@@ -36,6 +36,59 @@ jobs:
         run: |
           python tests/cg50_validation/oracles/test_diff_comparator.py
 
+  cuadernu-studio-windows:
+    name: CuadernU / Document Studio (Windows x64 Release + CTest + Bench)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache vcpkg packages for CuadernU
+        uses: actions/cache@v4
+        with:
+          path: C:/vcpkg/installed/x64-windows
+          key: cuadernu-vcpkg-x64-zlib-nlohmann-v1
+
+      - name: Install CuadernU vcpkg dependencies (zlib, nlohmann-json)
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg) { $vcpkg = "C:\vcpkg" }
+          & "$vcpkg\vcpkg.exe" install zlib:x64-windows nlohmann-json:x64-windows
+
+      - name: Configure CuadernU (build/studio-x64)
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg) { $vcpkg = "C:\vcpkg" }
+          cmake -S studio -B build/studio-x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkg/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build CuadernU, Tests & CuadernuBench (Release)
+        run: |
+          cmake --build build/studio-x64 --config Release --parallel
+
+      - name: Run CuadernU CTest Suite
+        run: |
+          ctest --test-dir build/studio-x64 -C Release --output-on-failure
+
+      - name: Run CuadernuBench (--quick)
+        shell: pwsh
+        run: |
+          ./build/studio-x64/Release/CuadernuBench.exe --quick --out build/studio-x64/bench/ci_quick.json
+
+      - name: Upload CuadernuBench CI artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuadernu-bench-windows-ci
+          path: build/studio-x64/bench/ci_quick.json
+          if-no-files-found: warn
+
+      - name: Workspace Hygiene Gate
+        run: |
+          python tools/check_workspace_hygiene.py
+
   native-core-linux:
     name: Native C++ Core & SH7305 Hardware Tests (Linux GCC)
     runs-on: ubuntu-latest

@@ -895,30 +895,48 @@ void TestM1_HandwritingAndImageOcrTextEditExport(const fs::path& tmpDir) {
     using namespace DocStudio;
     bool ok = true;
 
-    // 1. Test synthetic stroke HTR pipeline + fallback/editing of recognized text
+    // 1. Negative path: empty strokes must fail honestly without fabricating text
+    {
+        const HtrOutput emptyHtr = WinRtInkHtrAdapter::RecognizeStrokes({}, "es");
+        M1_CHECK(!emptyHtr.recognized && emptyHtr.textUtf8.empty() && !emptyHtr.errorUtf8.empty(), ok);
+    }
+
+    // 2. Real stroke HTR/OCR pipeline (NO synthetic "HIO" fallback when recognition fails)
     auto strokes = MakeSyntheticBlockWordStrokesHI();
+    const auto availLangs = WinRtOcrAdapter::ListAvailableLanguageTags();
     const HtrOutput htr = WinRtInkHtrAdapter::RecognizeStrokes(strokes, "es");
 
     DocumentModel doc;
     CommandStack stack;
     const ObjectTarget tgt{ false, 0 };
+    if (!availLangs.empty()) {
+        // When OS OCR/HTR language packs are installed, recognition must genuinely succeed
+        M1_CHECK(htr.recognized && !htr.textUtf8.empty(), ok);
+    } else {
+        std::cout << "[INFO] TestM1_HandwritingAndImageOcrTextEditExport: no WinRT OCR languages installed on host; skipping positive HTR assertion (no synthetic fallback).\n";
+    }
     for (auto& s : strokes) {
-        s.htrRecognizedTextUtf8 = htr.recognized ? htr.textUtf8 : "HIO";
+        if (htr.recognized) {
+            s.htrRecognizedTextUtf8 = htr.textUtf8;
+        }
         stack.Execute(doc, std::make_unique<AddObjectCommand>(tgt, s));
     }
+    if (htr.recognized && !htr.textUtf8.empty()) {
+        M1_CHECK(!doc.SearchText(htr.textUtf8).empty(), ok);
+    }
 
-    // Structured text box created from recognized text, then reflowed and edited (MS-EDIT-031, MS-EDIT-032)
+    // Structured text box reflowed and edited (MS-EDIT-031, MS-EDIT-032)
     AnnotationObject recBox;
     recBox.kind = ObjectKind::TextBox;
     recBox.layerId = doc.ActiveLayerId();
     recBox.bounds = { 40.0, 150.0, 280.0, 64.0 };
     recBox.textUtf8 = RichBlockDocument::ReflowParagraph(
-        "Texto reconocido desde escritura manuscrita y ajustado automaticamente al ancho del contenedor estructurado.", 42);
+        "Texto estructurado de prueba ajustado automaticamente al ancho del contenedor estructurado.", 42);
     M1_CHECK(recBox.textUtf8.find('\n') != std::string::npos, ok);
     M1_CHECK(stack.Execute(doc, std::make_unique<AddObjectCommand>(tgt, recBox)), ok);
     const std::uint64_t boxId = doc.Pages()[0].objects.back().id;
 
-    // Edit recognized text
+    // Edit recognized/structured text
     AnnotationObject before = *doc.FindPageObjectMutable(0, boxId);
     AnnotationObject after = before;
     after.textUtf8 += "\nTermino Editado HTR_OK";
@@ -929,6 +947,17 @@ void TestM1_HandwritingAndImageOcrTextEditExport(const fs::path& tmpDir) {
     VaultFullTextIndex fts;
     fts.IndexDocument("nota_htr", doc);
     M1_CHECK(!fts.Query("HTR_OK").empty(), ok);
+    if (htr.recognized && !htr.textUtf8.empty()) {
+        // Verify genuinely recognized token is also indexed when >= 2 alphanumeric chars
+        std::string firstWord;
+        for (char c : htr.textUtf8) {
+            if (std::isalnum(static_cast<unsigned char>(c))) firstWord.push_back(c);
+            else if (!firstWord.empty()) break;
+        }
+        if (firstWord.size() >= 2u) {
+            M1_CHECK(!fts.Query(firstWord).empty(), ok);
+        }
+    }
 
     // Export to PDF and verify
     std::vector<std::uint8_t> pdfOut;
@@ -942,7 +971,9 @@ void TestM1_HandwritingAndImageOcrTextEditExport(const fs::path& tmpDir) {
         { "NT-EDIT-035", "MS-EDIT-031", "MS-EDIT-032", "AP-EDIT-038" },
         "TestM1_HandwritingAndImageOcrTextEditExport",
         ok,
-        "Reconocimiento de trazos/texto (WinRT OCR/HTR), ajuste de reflujo de parrafo estructurado, edicion del texto reconocido, indexacion FTS y exportacion PDF.");
+        htr.recognized
+            ? ("Reconocimiento real de trazos (" + htr.textUtf8 + "), reflujo de parrafo estructurado, edicion, indexacion FTS y exportacion PDF.")
+            : "Motor WinRT OCR/HTR no disponible en el host; verificado flujo negativo de trazos vacios, reflujo, edicion, FTS y PDF sin respaldo sintetico.");
 }
 
 void TestM1_CommandPaletteSlashShortcutsAndThemes(const fs::path& tmpDir) {

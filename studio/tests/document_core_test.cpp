@@ -277,7 +277,36 @@ void TestF3D2DRenderAndMultiPressureInk() {
 
 void TestF4RealCasioPdfEditMergeSplitFlatten(const fs::path& manualsDir, const fs::path& tmpDir) {
     std::cout << "-- Test F4: Real CASIO PDF Split, Rotate, Crop, Flatten Ink+Image+Stamp, Merge --\n";
-    const fs::path srcPdf = manualsDir / L"fx-570CW_991CW_ES.pdf";
+    fs::path srcPdf = manualsDir / L"fx-570CW_991CW_ES.pdf";
+    const bool hasRealManuals = fs::exists(srcPdf);
+    if (!hasRealManuals) {
+        // CI / clean checkout without private_local/manuales: generate an independent 8-page PDF
+        // so the full split/rotate/crop/flatten/merge/WinRT render pipeline is still verified.
+        srcPdf = tmpDir / L"ci_synthetic_8p.pdf";
+        DocumentModel genDoc;
+        genDoc.ResetToBlank(DocumentMode::PaginatedPdf);
+        for (int p = 0; p < 8; ++p) {
+            if (p > 0) {
+                PageModel pm{};
+                pm.pageId = genDoc.AllocatePageId();
+                pm.widthPt = 595.0;
+                pm.heightPt = 842.0;
+                genDoc.MutablePages().push_back(std::move(pm));
+            }
+            AnnotationObject tb{};
+            tb.kind = ObjectKind::TextBox;
+            tb.bounds = { 60.0, 90.0, 440.0, 60.0 };
+            tb.fontSizePt = 20.0;
+            tb.bold = true;
+            tb.strokeColor = DocColor::RGBA(15, 25, 45, 255);
+            tb.textUtf8 = "CuadernU CI PDF Page " + std::to_string(p + 1) + " - Casio Reference";
+            genDoc.AddPageObject(static_cast<std::size_t>(p), std::move(tb));
+        }
+        genDoc.RebuildLayout();
+        std::string genErr;
+        std::cout << "  [INFO] private_local/manuales absent; testing F4 pipeline on generated 8-page PDF.\n";
+        CHECK(PdfWriter::ExportDocumentToFile(genDoc, srcPdf.wstring(), &genErr));
+    }
     CHECK(fs::exists(srcPdf));
     if (!fs::exists(srcPdf)) return;
 
@@ -358,7 +387,7 @@ void TestF4RealCasioPdfEditMergeSplitFlatten(const fs::path& manualsDir, const f
 
     // Verify ALL real CASIO PDFs in manualsDir load cleanly (including Standard R=2/3/4 encrypted manuals)
     int manualPdfCount = 0;
-    if (fs::exists(manualsDir)) {
+    if (hasRealManuals && fs::exists(manualsDir)) {
         for (const auto& entry : fs::directory_iterator(manualsDir)) {
             if (!entry.is_regular_file()) continue;
             if (entry.path().extension() != L".pdf" && entry.path().extension() != L".PDF") continue;
@@ -373,8 +402,8 @@ void TestF4RealCasioPdfEditMergeSplitFlatten(const fs::path& manualsDir, const f
             CHECK(ok);
             CHECK(mDoc.PageCount() > 0);
         }
+        CHECK(manualPdfCount >= 16);
     }
-    CHECK(manualPdfCount >= 16);
 
     for (int p = 0; p < 6; ++p) {
         RasterImageBgra32 pgImg;

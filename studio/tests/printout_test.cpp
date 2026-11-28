@@ -56,13 +56,19 @@ int main(int argc, char** argv) {
     const std::filesystem::path docxPath   = fixDir / L"fixture.docx";
     const std::filesystem::path pptxPath   = fixDir / L"fixture.pptx";
 
+    const bool isCiEnv = (GetEnvironmentVariableW(L"CI", nullptr, 0) > 0 ||
+                          GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) > 0);
+
     // Auto-generate fixtures if not already present in fixDir
     if (!std::filesystem::exists(pdf200Path, ec) ||
         !std::filesystem::exists(docxPath, ec) ||
         !std::filesystem::exists(pptxPath, ec)) {
         const std::filesystem::path scriptPath =
             std::filesystem::path(__FILE__).parent_path() / L"fixtures" / L"make_printout_fixtures.py";
-        std::wstring cmd = L"\"\"D:\\DevTools\\Python311\\python.exe\" \"" +
+        const std::wstring pyExe = std::filesystem::exists(L"D:\\DevTools\\Python311\\python.exe", ec)
+            ? L"\"D:\\DevTools\\Python311\\python.exe\""
+            : L"python";
+        std::wstring cmd = L"\"" + pyExe + L" \"" +
                            scriptPath.wstring() + L"\" --out \"" + fixDir.wstring() + L"\"\"";
         const int pyRc = _wsystem(cmd.c_str());
         EXPECT(pyRc == 0);
@@ -281,6 +287,7 @@ int main(int argc, char** argv) {
     // Test 10: PowerPoint (.pptx) printout via Microsoft PowerPoint COM
     //          (NT-PDF-040, NS-PDF-050, NF-EXT-061)
     // =========================================================================
+    if (!isCiEnv) {
     const std::string pptxShaBefore = Printout::ComputeFileSha256Hex(pptxPath.wstring());
     DocumentModel pptDoc;
     pptDoc.ResetToBlank(DocumentMode::InfiniteCanvas);
@@ -353,6 +360,9 @@ int main(int argc, char** argv) {
         EXPECT(loRep.visualFidelityExact);
         EXPECT(loRep.pagesInserted >= 1);
         EXPECT(!loDoc.SearchText("Celda_Fourier_42", false, true).empty());
+    }
+    } else {
+        std::cout << "[INFO] CI environment without Office/LibreOffice: skipping COM/LibreOffice printout checks; keeping NativeEditable + PDF suite.\n";
     }
     {
         DocumentModel natDoc;

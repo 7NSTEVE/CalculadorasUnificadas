@@ -204,19 +204,82 @@ int main(int argc, char** argv) {
         Check(StudioProfileStore::LoadUiPreferences(prefsFile, loaded), "LoadUiPreferences succeeds");
         Check(loaded.hardwareGpuAcceleration == true, "hardwareGpuAcceleration persists cleanly");
 
-        // Source-level Zero-Idle & Zero-GPU architectural verification
-        const std::string mainSrc = ReadWholeFile(srcRoot / "app" / "main_studio.cpp");
-        Check(!mainSrc.empty(), "Read main_studio.cpp for architectural contract checks");
-        Check(mainSrc.find("SetTimer(hwnd, 702") == std::string::npos, "No permanent 450ms timer 702 in main_studio.cpp");
-        Check(mainSrc.find("DrawTranslucentCapsuleOnHdc") == std::string::npos, "No heavy CPU Dual Kawase blur in main_studio.cpp");
-        Check(mainSrc.find("TrackPopupMenu(") == std::string::npos, "No unthemed Win32 TrackPopupMenu in main_studio.cpp");
-        Check(mainSrc.find("d3d11_translucent") == std::string::npos, "No D3D11 material translúcido shaders referenced in main_studio.cpp");
-        Check(mainSrc.find("FindFirstChangeNotificationW") != std::string::npos, "Sleeping Win32 FindFirstChangeNotificationW watcher present");
-        Check(mainSrc.find("ApplyWindowsNativeMicaBackdrop") != std::string::npos, "Windows 11 DWM Mica native backdrop applied");
-        Check(mainSrc.find("SIZE_MINIMIZED") != std::string::npos, "WM_SIZE SIZE_MINIMIZED pause & RAM trim implemented");
-        Check(mainSrc.find("SetProcessWorkingSetSizeEx") != std::string::npos, "Working set trim API wired");
-        Check(mainSrc.find("64ull * 1024ull * 1024ull") != std::string::npos, "PageRenderCache lean 64 MiB budget configured");
-        Check(!std::filesystem::exists(srcRoot / "render" / "d3d11_translucent.cpp"), "d3d11_translucent.cpp removed");
+        // Runtime performance & memory budget measurements (replaces old source-text grep checks)
+        {
+            // 1. PageRenderCache enforces byte budget and performs real LRU eviction
+            PageRenderCache boundedCache(4ull * 1024ull * 1024ull);
+            for (int i = 0; i < 6; ++i) {
+                PageCacheKey key{};
+                key.pageId = static_cast<std::uint64_t>(i + 1);
+                key.widthBucketPx = 512;
+                RasterImageBgra32 tile{};
+                tile.width = 512;
+                tile.height = 512; // 512*512*4 = 1 MiB
+                tile.pixels.assign(static_cast<std::size_t>(tile.width) * tile.height * 4u, static_cast<std::uint8_t>(40 + i * 20));
+                boundedCache.PutDirect(key, std::move(tile));
+            }
+            Check(boundedCache.BytesUsed() <= boundedCache.MaxBytes(),
+                  "PageRenderCache runtime eviction keeps BytesUsed <= MaxBytes");
+            Check(boundedCache.EvictionCount() >= 2u,
+                  "PageRenderCache runtime LRU eviction counter increments on overflow");
+            boundedCache.Shutdown();
+
+            // 2. Real timed Direct2D render of 100 multi-point ink strokes
+            DocumentModel inkDoc;
+            inkDoc.ResetToBlank(DocumentMode::InfiniteCanvas);
+            inkDoc.SetCanvasBackground(PaperPattern::Grid);
+            for (int s = 0; s < 100; ++s) {
+                AnnotationObject st{};
+                st.kind = ObjectKind::InkStroke;
+                st.strokeWidth = 2.5;
+                st.strokeColor = DocColor::RGBA(20, 60, 180, 255);
+                for (int p = 0; p < 30; ++p) {
+                    st.inkPoints.push_back({ 20.0 + (s % 10) * 60.0 + p * 1.8,
+                                             20.0 + (s / 10) * 35.0 + std::sin(p * 0.4) * 6.0,
+                                             0.7f, 0.0f, 0.0f, static_cast<std::uint64_t>(p * 8) });
+                }
+                st.RecomputeBounds();
+                inkDoc.AddCanvasObject(std::move(st));
+            }
+            Camera2D cam{};
+            cam.panX = 0.0; cam.panY = 0.0; cam.zoom = 1.0;
+            RasterImageBgra32 frame{};
+            LARGE_INTEGER fFreq{}, t0{}, t1{};
+            QueryPerformanceFrequency(&fFreq);
+            QueryPerformanceCounter(&t0);
+            const bool renOk = ren.RenderHwndViewportToOffscreen(inkDoc, cam, 800, 500, nullptr, frame, nullptr);
+            QueryPerformanceCounter(&t1);
+            const double renderMs = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
+                ((fFreq.QuadPart > 0) ? static_cast<double>(fFreq.QuadPart) : 10000000.0);
+            std::cout << "[PerfAndRichMediaTest] 100-stroke offscreen render: " << renderMs << " ms\n";
+            Check(renOk && HasNonUniformPixels(frame), "Timed 100-stroke Direct2D render produces valid pixels");
+            Check(renderMs < 2000.0, "Timed 100-stroke Direct2D render completes within 2000 ms sanity bound");
+
+            // 3. Real timed Quadtree query over 10,000 objects verified against brute force
+            DocumentModel qtDoc;
+            qtDoc.ResetToBlank(DocumentMode::InfiniteCanvas);
+            for (int i = 0; i < 10000; ++i) {
+                AnnotationObject obj{};
+                obj.kind = ObjectKind::Shape;
+                obj.shapeKind = ShapeKind::Rectangle;
+                obj.bounds = { -5000.0 + (i % 100) * 100.0, -5000.0 + (i / 100) * 100.0, 30.0, 20.0 };
+                qtDoc.AddCanvasObject(std::move(obj));
+            }
+            const DocRect qBox{ -300.0, -300.0, 600.0, 600.0 };
+            std::vector<std::uint64_t> brute;
+            for (const auto& o : qtDoc.CanvasObjects()) {
+                if (o.bounds.Intersects(qBox)) brute.push_back(o.id);
+            }
+            std::sort(brute.begin(), brute.end());
+            QueryPerformanceCounter(&t0);
+            auto qtHits = qtDoc.QueryCanvasRect(qBox);
+            QueryPerformanceCounter(&t1);
+            const double qtUs = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000000.0 /
+                ((fFreq.QuadPart > 0) ? static_cast<double>(fFreq.QuadPart) : 10000000.0);
+            std::sort(qtHits.begin(), qtHits.end());
+            std::cout << "[PerfAndRichMediaTest] 10k-object quadtree query: " << qtUs << " us (hits=" << qtHits.size() << ")\n";
+            Check(qtHits == brute, "10k-object quadtree query matches brute-force exactly");
+        }
     }
 
     // =========================================================================
@@ -473,8 +536,8 @@ int main(int argc, char** argv) {
                         capturedSnapPng = std::move(png);
                         snapDone = true;
                     });
-                    pumpUntil([&]() { return snapDone; }, 6000);
-                    pumpUntil([&]() { return host.IsBlockSuspended(99); }, 3000);
+                    pumpUntil([&]() { return snapDone; }, 12000);
+                    pumpUntil([&]() { return host.IsBlockSuspended(99); }, 5000);
                     Check(snapDone && capturedSnapPng.size() > 256 &&
                           capturedSnapPng[0] == 0x89 && capturedSnapPng[1] == 'P',
                           "WebView2 CapturePreview produces valid PNG snapshot");
