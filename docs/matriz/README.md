@@ -10,17 +10,18 @@
 2. Una fila solo pasa a **`Verificado por otro agente`** cuando un revisor distinto (`revisor_independiente != responsable_implementacion`) reproduce la prueba sobre el mismo commit y registra evidencia y fecha.
 3. `MatrixCsvFormatTest` valida únicamente la integridad estructural y las reglas del CSV; **no** ejecuta las 987 funciones.
 
-## Resumen tras la reclasificación del 28-nov-2026
+## Resumen tras la Fase 1 (28-nov-2026)
 
 - **Reclasificadas de `Bloqueado` / `No aplica` → `Pendiente` por alcance total aprobado:** 80
 - **Mantenidas en `No aplica` (restricciones comerciales de terceros, Android congelado, editor web):** 42
 - **Bloqueadas:** 0
+- **Promovidas a `Implementado completamente` en Fase 1 (con pruebas automáticas en verde):** +7 (`NO-AI-086`, `ON-EXT-099`, `NO-EXT-109`, `GN-ORG-005`, `GN-ORG-006`, `GN-EDIT-032`, `GN-EDIT-033`)
 
 | Estado | Filas |
 |---|---:|
-| Implementado completamente | 11 |
-| A medias | 765 |
-| Pendiente | 169 |
+| Implementado completamente | 18 |
+| A medias | 762 |
+| Pendiente | 165 |
 | Bloqueado | 0 |
 | No aplica | 42 |
 | **Total** | **987** |
@@ -29,17 +30,17 @@
 
 | Dominio | Total | Implementado | A medias | Pendiente | No aplica |
 |---|---:|---:|---:|---:|---:|
-| ORG | 144 | 0 | 119 | 25 | 0 |
+| ORG | 144 | 2 | 119 | 23 | 0 |
 | INK | 119 | 0 | 113 | 3 | 3 |
-| EDIT | 127 | 0 | 122 | 4 | 1 |
+| EDIT | 127 | 2 | 120 | 4 | 1 |
 | PDF | 90 | 0 | 81 | 9 | 0 |
 | MATH | 34 | 0 | 17 | 16 | 1 |
 | AUD | 60 | 0 | 50 | 8 | 2 |
 | LINK | 22 | 0 | 22 | 0 | 0 |
-| AI | 65 | 0 | 36 | 21 | 8 |
+| AI | 65 | 1 | 36 | 20 | 8 |
 | COL | 40 | 0 | 13 | 24 | 3 |
 | SYNC | 73 | 8 | 30 | 28 | 7 |
-| EXT | 85 | 0 | 61 | 21 | 3 |
+| EXT | 85 | 2 | 60 | 20 | 3 |
 | UI | 87 | 3 | 60 | 10 | 14 |
 | DATA | 41 | 0 | 41 | 0 | 0 |
 

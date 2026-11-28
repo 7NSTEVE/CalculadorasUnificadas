@@ -809,6 +809,7 @@ McpServer::McpServer(McpServerOptions opts)
     RegisterInteropAndStemTools(router_, ctx_);
     RegisterAcademicAndAiTools(router_, ctx_);
     RegisterCaptureGuiAndTestTools(router_, ctx_);
+    RegisterParityTools(router_, ctx_);
     RegisterResourcesAndPrompts();
     ctx_.SyncRedactorSecrets(router_.Redactor());
 }

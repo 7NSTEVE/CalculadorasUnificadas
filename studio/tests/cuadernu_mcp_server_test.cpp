@@ -217,11 +217,12 @@ int main(int argc, char** argv) {
             R"({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})");
         const json listJ = json::parse(listOut);
         const auto& tools = listJ["result"]["tools"];
-        Check(tools.is_array() && tools.size() == 37u,
-              "tools/list exposes exact 37 tools (got " + std::to_string(tools.size()) + ")");
+        Check(tools.is_array() && tools.size() == 43u,
+              "tools/list exposes exact 43 tools (37 domain + 6 Phase-1 parity tools; got " + std::to_string(tools.size()) + ")");
 
         bool hasCaps = false, hasCapture = false, hasGui = false, hasTest = false, hasLegacy = false, hasTecMut = false;
         bool hasMatTec = false, hasMailTriage = false;
+        bool hasComando = false, hasAjuste = false, hasInterfaz = false, hasEstado = false, hasBitacora = false, hasPermisos = false;
         for (const auto& t : tools) {
             const std::string n = t.value("name", "");
             if (n == "cuadernu_capabilities") hasCaps = true;
@@ -232,9 +233,16 @@ int main(int argc, char** argv) {
             if (n == "cuadernu_tec_mutation") hasTecMut = true;
             if (n == "cuadernu_matricula_tec") hasMatTec = true;
             if (n == "cuadernu_tec_mail_triage") hasMailTriage = true;
+            if (n == "cuadernu_comando") hasComando = true;
+            if (n == "cuadernu_ajuste") hasAjuste = true;
+            if (n == "cuadernu_interfaz") hasInterfaz = true;
+            if (n == "cuadernu_estado") hasEstado = true;
+            if (n == "cuadernu_bitacora") hasBitacora = true;
+            if (n == "cuadernu_permisos") hasPermisos = true;
         }
-        Check(hasCaps && hasCapture && hasGui && hasTest && hasLegacy && hasTecMut && hasMatTec && hasMailTriage,
-              "tools/list contains core, capture, gui, test, tec_mutation, matricula_tec, tec_mail_triage, and legacy bridge tools");
+        Check(hasCaps && hasCapture && hasGui && hasTest && hasLegacy && hasTecMut && hasMatTec && hasMailTriage &&
+              hasComando && hasAjuste && hasInterfaz && hasEstado && hasBitacora && hasPermisos,
+              "tools/list contains core, capture, gui, test, tec_mutation, matricula_tec, tec_mail_triage, legacy bridge, and all 6 parity tools");
 
         // Functional smoke checks for Wave 1 (cuadernu_matricula_tec) & Wave 2 (cuadernu_tec_mail_triage)
         auto matStatus = server.CallTool("cuadernu_matricula_tec", { { "action", "status" } });
@@ -605,7 +613,7 @@ int main(int argc, char** argv) {
               "Real stdio server returned exact 4 JSON-RPC lines for 4 requests + 1 silent notification (got " + std::to_string(responses.size()) + ")");
         if (responses.size() == 4u) {
             Check(responses[0]["result"]["serverInfo"]["name"] == "cuadernu", "stdio initialize serverInfo.name == cuadernu");
-            Check(responses[2]["result"]["tools"].size() == 37u, "stdio tools/list exposes all 37 tools");
+            Check(responses[2]["result"]["tools"].size() == 43u, "stdio tools/list exposes all 43 tools (37 domain + 6 parity)");
         }
     }
 

@@ -3,6 +3,7 @@
 #include "mcp_gui_ipc.hpp"
 #include "mcp_protocol.hpp"
 
+#include "../app_core/agent_parity_bridge.hpp"
 #include "../bridge/calc_bridge.hpp"
 #include "../core/accessibility_engine.hpp"
 #include "../core/ai_provider_vault.hpp"
@@ -58,34 +59,35 @@ struct McpServerOptions {
 struct SessionEntry {
     std::string sessionId;
     std::wstring filePathW;
-    DocumentModel doc;
-    CommandStack cmdStack;
-    Camera2D camera;
+    CuadernU::Core::SesionDocumento paritySession;
+    DocumentModel& doc = paritySession.doc;
+    CommandStack& cmdStack = paritySession.cmdStack;
+    Camera2D& camera = paritySession.camera;
     PageRenderCache pageCache{ 32ull * 1024ull * 1024ull };
-    FlexcilStudyOverlay flexcil;
-    AnchoredCommentThreadManager comments;
-    StructuredDatabase database{ "db_session", "Base de Datos" };
-    CollaborationPermissionManager permissions;
-    AutomationRuleEngine automations;
-    StudyDeck studyDeck;
-    PageVersionHistory versionHistory;
-    AudioTimelineSession audioSession;
-    ZoomWritingBoxState zoomBox{};
-    FloatingInkToolbarState floatingToolbar{};
-    RulerState rulerState{};
-    LaserPointerState laserPointer{};
+    FlexcilStudyOverlay& flexcil = paritySession.flexcilOverlay;
+    AnchoredCommentThreadManager& comments = paritySession.commentThreads;
+    StructuredDatabase& database = paritySession.activeDatabase;
+    CollaborationPermissionManager& permissions = paritySession.permissions;
+    AutomationRuleEngine& automations = paritySession.automations;
+    StudyDeck& studyDeck = paritySession.activeDeck;
+    PageVersionHistory& versionHistory = paritySession.versionHistory;
+    AudioTimelineSession& audioSession = paritySession.audioSession;
+    ZoomWritingBoxState& zoomBox = paritySession.zoomWritingBox;
+    FloatingInkToolbarState& floatingToolbar = paritySession.floatingInkToolbar;
+    RulerState& rulerState = paritySession.rulerState;
+    LaserPointerState& laserPointer = paritySession.laserPointer;
     Tutor::TutorSessionStateMachine tutorSession;
 
-    std::string yamlFrontmatterUtf8;
-    std::vector<NoteProperty> properties;
-    std::vector<std::string> aliasesUtf8;
-    std::vector<std::string> tagsUtf8;
+    std::string& yamlFrontmatterUtf8 = paritySession.docYamlFrontmatterUtf8;
+    std::vector<NoteProperty>& properties = paritySession.docProperties;
+    std::vector<std::string>& aliasesUtf8 = paritySession.docAliasesUtf8;
+    std::vector<std::string>& tagsUtf8 = paritySession.docTagsUtf8;
     std::string customCssUtf8;
-    int activeDbViewKind = 0;
-    std::vector<std::uint64_t> selectionIds;
-    bool examModeLocked = false;
+    int& activeDbViewKind = paritySession.activeDbViewCycle;
+    std::vector<std::uint64_t>& selectionIds = paritySession.lassoSelectedIds;
+    bool& examModeLocked = paritySession.examModeLocked;
     std::string examPinHashUtf8;
-    std::size_t activePageIndex = 0;
+    std::size_t& activePageIndex = paritySession.activePageIndex;
 };
 
 class McpServerContext {
@@ -167,6 +169,9 @@ public:
     // Test sandbox reset helper
     bool ResetSandbox(std::string* outErr = nullptr);
 
+    // Unified Human-Agent Parity Bridge (Phase 1: 3 registries + permissions + audit log)
+    CuadernU::Core::PuenteParidadAgente parityBridge;
+
 private:
     McpServerOptions options_;
     std::wstring sandboxRootW_;
@@ -209,6 +214,7 @@ void RegisterKnowledgeAndSecurityTools(McpProtocolRouter& router, McpServerConte
 void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ctx);
 void RegisterAcademicAndAiTools(McpProtocolRouter& router, McpServerContext& ctx);
 void RegisterCaptureGuiAndTestTools(McpProtocolRouter& router, McpServerContext& ctx);
+void RegisterParityTools(McpProtocolRouter& router, McpServerContext& ctx);
 
 class McpServer {
 public:

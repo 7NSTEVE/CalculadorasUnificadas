@@ -114,8 +114,19 @@ void Test01_PaletteIntegrityAndZeroBrokenIds(const fs::path& docStudioRoot) {
     EXPECT(findTrigger("/bloquear-nota") == CMD_LOCK_NOTE_PASSPHRASE, "/bloquear-nota registered");
     EXPECT(findTrigger("/servidor-lan") == CMD_TOGGLE_LAN_COLLAB_SERVER, "/servidor-lan registered");
 
-    const std::string mainSrc = ReadWholeFile(docStudioRoot / "app" / "main_studio.cpp");
-    EXPECT(!mainSrc.empty(), "Read main_studio.cpp source");
+    // main_studio.cpp was modularized in Phase 1: scan every translation unit under studio/app/.
+    std::string mainSrc;
+    {
+        std::error_code ecDir;
+        for (const auto& ent : std::filesystem::directory_iterator(docStudioRoot / "app", ecDir)) {
+            if (ent.is_regular_file() && ent.path().extension() == ".cpp") {
+                mainSrc += ReadWholeFile(ent.path());
+                mainSrc += '\n';
+            }
+        }
+    }
+    EXPECT(mainSrc.find("int WINAPI wWinMain") != std::string::npos || mainSrc.find("wWinMain") != std::string::npos,
+           "Read studio/app/*.cpp sources (including main_studio.cpp entry point)");
     const std::string dlgSrc = ReadWholeFile(docStudioRoot / "app" / "studio_feature_dialogs.hpp");
     EXPECT(!dlgSrc.empty(), "Read studio_feature_dialogs.hpp source");
 

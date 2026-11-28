@@ -290,8 +290,15 @@ void RegisterDocumentAndCanvasTools(McpProtocolRouter& router, McpServerContext&
 #endif
                     }
                 } },
-                { "command_palette_total", ctx.commandPalette.All().size() }
+                { "command_palette_total", ctx.commandPalette.All().size() },
+                { "paridad_agente", ctx.parityBridge.CapacidadesJson(false)["resumen"] }
             };
+
+            if (args.value("incluir_paridad", false)) {
+                out["catalogo_paridad"] = ctx.parityBridge.CapacidadesJson(
+                    args.value("incluir_esquemas", false),
+                    args.value("command_query", ""));
+            }
 
             if (args.contains("command_query") && args["command_query"].is_string()) {
                 const auto hits = ctx.commandPalette.Search(args["command_query"].get<std::string>(), 40);

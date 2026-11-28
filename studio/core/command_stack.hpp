@@ -26,12 +26,22 @@ public:
 
 class CommandStack {
 public:
-    explicit CommandStack(std::size_t maxDepth = 256)
+    // maxDepth == 0 means unlimited Undo history (Phase 1 upgrade)
+    explicit CommandStack(std::size_t maxDepth = 0)
         : maxDepth_(maxDepth) {}
 
     bool Execute(DocumentModel& doc, std::unique_ptr<ICommand> cmd);
     bool Undo(DocumentModel& doc);
     bool Redo(DocumentModel& doc);
+
+    // Transaction grouping: collapses multiple commands into a single Undo/Redo step
+    void BeginTransaction(std::string descriptionUtf8);
+    bool CommitTransaction(DocumentModel& doc);
+    bool RollbackTransaction(DocumentModel& doc);
+    bool IsInTransaction() const noexcept { return inTransaction_; }
+
+    void SetMaxDepth(std::size_t maxDepth) noexcept { maxDepth_ = maxDepth; }
+    std::size_t MaxDepth() const noexcept { return maxDepth_; }
 
     bool CanUndo() const noexcept { return cursor_ > undoBoundary_; }
     bool CanRedo() const noexcept { return cursor_ < history_.size(); }
@@ -68,9 +78,14 @@ private:
     std::size_t undoBoundary_ = 0;
     bool cleanInvalidated_ = false;
     bool autoSavePaused_ = false;
-    std::size_t maxDepth_ = 256;
+    std::size_t maxDepth_ = 0;
+
+    bool inTransaction_ = false;
+    std::string transactionDesc_;
+    std::vector<std::unique_ptr<ICommand>> pendingTxCmds_;
 
     void UpdateDirtyFlag(DocumentModel& doc) const noexcept;
+    void PushExecutedCommand(DocumentModel& doc, std::unique_ptr<ICommand> cmd);
 };
 
 // Concrete reversible commands
@@ -267,6 +282,139 @@ private:
     std::size_t pageIndex_ = 0;
     NormalizedCropRect newCrop_{};
     NormalizedCropRect oldCrop_{};
+    bool capturedOld_ = false;
+};
+
+// Phase 1 reversible commands: transactions, layers, duplicate page, HTR, metadata
+class CompoundTransactionCommand final : public ICommand {
+public:
+    CompoundTransactionCommand(std::vector<std::unique_ptr<ICommand>> commands, std::string desc = "Transacci\xC3\xB3n");
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+    std::size_t StepCount() const noexcept { return commands_.size(); }
+
+private:
+    std::vector<std::unique_ptr<ICommand>> commands_;
+    std::string desc_;
+};
+
+class AddLayerCommand final : public ICommand {
+public:
+    AddLayerCommand(std::string nameUtf8, bool visible = true, bool locked = false, bool includeInExport = true, double opacity = 1.0, bool activate = true);
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+    std::uint64_t LayerId() const noexcept { return layerId_; }
+
+private:
+    std::string nameUtf8_;
+    bool visible_ = true;
+    bool locked_ = false;
+    bool includeInExport_ = true;
+    double opacity_ = 1.0;
+    bool activate_ = true;
+    std::uint64_t layerId_ = 0;
+    std::uint64_t prevActiveLayerId_ = 1;
+    bool capturedPrev_ = false;
+};
+
+class RemoveLayerCommand final : public ICommand {
+public:
+    explicit RemoveLayerCommand(std::uint64_t layerId);
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+
+private:
+    std::uint64_t layerId_ = 0;
+    std::optional<LayerModel> capturedLayer_;
+    std::size_t capturedIndex_ = 0;
+    std::uint64_t prevActiveLayerId_ = 1;
+};
+
+class ModifyLayerPropertiesCommand final : public ICommand {
+public:
+    ModifyLayerPropertiesCommand(std::uint64_t layerId, LayerModel afterState);
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+
+private:
+    std::uint64_t layerId_ = 0;
+    LayerModel after_{};
+    std::optional<LayerModel> before_;
+};
+
+class MoveLayerCommand final : public ICommand {
+public:
+    MoveLayerCommand(std::size_t fromIndex, std::size_t toIndex);
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+
+private:
+    std::size_t fromIndex_ = 0;
+    std::size_t toIndex_ = 0;
+};
+
+class SetActiveLayerCommand final : public ICommand {
+public:
+    explicit SetActiveLayerCommand(std::uint64_t newLayerId);
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+
+private:
+    std::uint64_t newLayerId_ = 1;
+    std::uint64_t oldLayerId_ = 1;
+    bool capturedOld_ = false;
+};
+
+class DuplicatePageCommand final : public ICommand {
+public:
+    DuplicatePageCommand(std::size_t sourcePageIndex, std::size_t insertAtIndex = static_cast<std::size_t>(-1));
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+    std::size_t InsertedIndex() const noexcept { return insertedIndex_; }
+
+private:
+    std::size_t sourcePageIndex_ = 0;
+    std::size_t requestedInsertIndex_ = static_cast<std::size_t>(-1);
+    std::size_t insertedIndex_ = 0;
+    std::optional<PageModel> clonedPage_;
+};
+
+class SetHtrTextCommand final : public ICommand {
+public:
+    SetHtrTextCommand(ObjectTarget target, std::uint64_t objectId, std::string newHtrUtf8);
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+
+private:
+    ObjectTarget target_;
+    std::uint64_t objectId_ = 0;
+    std::string newHtrUtf8_;
+    std::string oldHtrUtf8_;
+    bool capturedOld_ = false;
+};
+
+class SetDocumentMetadataCommand final : public ICommand {
+public:
+    SetDocumentMetadataCommand(std::optional<std::string> newTitleUtf8, std::optional<DocumentMode> newMode = std::nullopt, std::optional<bool> newSpread = std::nullopt);
+    std::string Description() const override;
+    bool Execute(DocumentModel& doc) override;
+    bool Undo(DocumentModel& doc) override;
+
+private:
+    std::optional<std::string> newTitle_;
+    std::optional<DocumentMode> newMode_;
+    std::optional<bool> newSpread_;
+    std::string oldTitle_;
+    DocumentMode oldMode_ = DocumentMode::PaginatedPdf;
+    bool oldSpread_ = false;
     bool capturedOld_ = false;
 };
 

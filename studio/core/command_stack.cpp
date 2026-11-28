@@ -51,10 +51,7 @@ bool ReplaceInTarget(DocumentModel& doc, const ObjectTarget& target, const Annot
 
 } // namespace
 
-bool CommandStack::Execute(DocumentModel& doc, std::unique_ptr<ICommand> cmd) {
-    if (!cmd) return false;
-    if (!cmd->Execute(doc)) return false;
-
+void CommandStack::PushExecutedCommand(DocumentModel& doc, std::unique_ptr<ICommand> cmd) {
     if (cursor_ < history_.size()) {
         if (!cleanInvalidated_ && cleanCursor_ > cursor_) {
             cleanInvalidated_ = true;
@@ -79,7 +76,63 @@ bool CommandStack::Execute(DocumentModel& doc, std::unique_ptr<ICommand> cmd) {
     }
 
     UpdateDirtyFlag(doc);
+}
+
+bool CommandStack::Execute(DocumentModel& doc, std::unique_ptr<ICommand> cmd) {
+    if (!cmd) return false;
+    if (!cmd->Execute(doc)) return false;
+
+    if (inTransaction_) {
+        pendingTxCmds_.push_back(std::move(cmd));
+        doc.SetDirty(true);
+        return true;
+    }
+
+    PushExecutedCommand(doc, std::move(cmd));
     return true;
+}
+
+void CommandStack::BeginTransaction(std::string descriptionUtf8) {
+    if (inTransaction_) return;
+    inTransaction_ = true;
+    transactionDesc_ = descriptionUtf8.empty() ? "Transacci\xC3\xB3n" : std::move(descriptionUtf8);
+    pendingTxCmds_.clear();
+}
+
+bool CommandStack::CommitTransaction(DocumentModel& doc) {
+    if (!inTransaction_) return false;
+    inTransaction_ = false;
+    if (pendingTxCmds_.empty()) {
+        transactionDesc_.clear();
+        return true;
+    }
+    if (pendingTxCmds_.size() == 1u) {
+        auto single = std::move(pendingTxCmds_.front());
+        pendingTxCmds_.clear();
+        transactionDesc_.clear();
+        PushExecutedCommand(doc, std::move(single));
+        return true;
+    }
+    auto compound = std::make_unique<CompoundTransactionCommand>(std::move(pendingTxCmds_), std::move(transactionDesc_));
+    pendingTxCmds_.clear();
+    transactionDesc_.clear();
+    PushExecutedCommand(doc, std::move(compound));
+    return true;
+}
+
+bool CommandStack::RollbackTransaction(DocumentModel& doc) {
+    if (!inTransaction_) return false;
+    inTransaction_ = false;
+    bool allOk = true;
+    for (auto it = pendingTxCmds_.rbegin(); it != pendingTxCmds_.rend(); ++it) {
+        if (*it) {
+            allOk = (*it)->Undo(doc) && allOk;
+        }
+    }
+    pendingTxCmds_.clear();
+    transactionDesc_.clear();
+    UpdateDirtyFlag(doc);
+    return allOk;
 }
 
 bool CommandStack::Undo(DocumentModel& doc) {
@@ -129,6 +182,9 @@ void CommandStack::Clear() noexcept {
     cleanCursor_ = 0;
     undoBoundary_ = 0;
     cleanInvalidated_ = false;
+    inTransaction_ = false;
+    transactionDesc_.clear();
+    pendingTxCmds_.clear();
 }
 
 void CommandStack::UpdateDirtyFlag(DocumentModel& doc) const noexcept {
@@ -660,6 +716,317 @@ bool CropPageCommand::Undo(DocumentModel& doc) {
     if (pageIndex_ >= pages.size()) return false;
     pages[pageIndex_].crop = oldCrop_;
     doc.RebuildLayout();
+    return true;
+}
+
+// CompoundTransactionCommand
+CompoundTransactionCommand::CompoundTransactionCommand(std::vector<std::unique_ptr<ICommand>> commands, std::string desc)
+    : commands_(std::move(commands)), desc_(std::move(desc)) {}
+
+std::string CompoundTransactionCommand::Description() const {
+    return desc_.empty() ? "Transacci\xC3\xB3n" : desc_;
+}
+
+bool CompoundTransactionCommand::Execute(DocumentModel& doc) {
+    if (commands_.empty()) return false;
+    std::size_t done = 0;
+    for (; done < commands_.size(); ++done) {
+        if (!commands_[done] || !commands_[done]->Execute(doc)) {
+            for (std::size_t r = done; r > 0; --r) {
+                if (commands_[r - 1]) commands_[r - 1]->Undo(doc);
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CompoundTransactionCommand::Undo(DocumentModel& doc) {
+    if (commands_.empty()) return false;
+    bool allOk = true;
+    for (auto it = commands_.rbegin(); it != commands_.rend(); ++it) {
+        if (*it) allOk = (*it)->Undo(doc) && allOk;
+    }
+    return allOk;
+}
+
+// AddLayerCommand
+AddLayerCommand::AddLayerCommand(
+    std::string nameUtf8, bool visible, bool locked, bool includeInExport, double opacity, bool activate)
+    : nameUtf8_(std::move(nameUtf8))
+    , visible_(visible)
+    , locked_(locked)
+    , includeInExport_(includeInExport)
+    , opacity_(std::clamp(opacity, 0.05, 1.0))
+    , activate_(activate) {}
+
+std::string AddLayerCommand::Description() const {
+    return "Agregar capa";
+}
+
+bool AddLayerCommand::Execute(DocumentModel& doc) {
+    if (!capturedPrev_) {
+        prevActiveLayerId_ = doc.ActiveLayerId();
+        capturedPrev_ = true;
+    }
+    if (layerId_ == 0) {
+        layerId_ = doc.AddLayer(nameUtf8_);
+        doc.SetLayerProperties(layerId_, visible_, locked_, includeInExport_, opacity_);
+    } else {
+        auto layers = doc.Layers();
+        LayerModel lm{};
+        lm.id = layerId_;
+        lm.nameUtf8 = nameUtf8_.empty() ? ("Capa " + std::to_string(layerId_)) : nameUtf8_;
+        lm.visible = visible_;
+        lm.locked = locked_;
+        lm.includeInExport = includeInExport_;
+        lm.opacity = opacity_;
+        layers.push_back(std::move(lm));
+        doc.SetLayers(std::move(layers));
+    }
+    if (activate_) {
+        doc.SetActiveLayerId(layerId_);
+    }
+    doc.SetDirty(true);
+    return true;
+}
+
+bool AddLayerCommand::Undo(DocumentModel& doc) {
+    if (layerId_ == 0) return false;
+    if (!doc.RemoveLayer(layerId_)) return false;
+    if (doc.FindLayer(prevActiveLayerId_) != nullptr) {
+        doc.SetActiveLayerId(prevActiveLayerId_);
+    }
+    return true;
+}
+
+// RemoveLayerCommand
+RemoveLayerCommand::RemoveLayerCommand(std::uint64_t layerId)
+    : layerId_(layerId) {}
+
+std::string RemoveLayerCommand::Description() const {
+    return "Eliminar capa";
+}
+
+bool RemoveLayerCommand::Execute(DocumentModel& doc) {
+    if (doc.Layers().size() <= 1u) return false;
+    prevActiveLayerId_ = doc.ActiveLayerId();
+    const auto& layers = doc.Layers();
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (layers[i].id == layerId_) {
+            capturedLayer_ = layers[i];
+            capturedIndex_ = i;
+            break;
+        }
+    }
+    if (!capturedLayer_.has_value()) return false;
+    return doc.RemoveLayer(layerId_);
+}
+
+bool RemoveLayerCommand::Undo(DocumentModel& doc) {
+    if (!capturedLayer_.has_value()) return false;
+    auto layers = doc.Layers();
+    const std::size_t pos = (std::min)(capturedIndex_, layers.size());
+    layers.insert(layers.begin() + static_cast<std::ptrdiff_t>(pos), *capturedLayer_);
+    doc.SetLayers(std::move(layers));
+    if (doc.FindLayer(prevActiveLayerId_) != nullptr) {
+        doc.SetActiveLayerId(prevActiveLayerId_);
+    }
+    doc.SetDirty(true);
+    return true;
+}
+
+// ModifyLayerPropertiesCommand
+ModifyLayerPropertiesCommand::ModifyLayerPropertiesCommand(std::uint64_t layerId, LayerModel afterState)
+    : layerId_(layerId), after_(std::move(afterState)) {}
+
+std::string ModifyLayerPropertiesCommand::Description() const {
+    return "Modificar propiedades de capa";
+}
+
+bool ModifyLayerPropertiesCommand::Execute(DocumentModel& doc) {
+    auto layers = doc.Layers();
+    for (auto& l : layers) {
+        if (l.id == layerId_) {
+            if (!before_.has_value()) before_ = l;
+            l.nameUtf8 = after_.nameUtf8.empty() ? l.nameUtf8 : after_.nameUtf8;
+            l.visible = after_.visible;
+            l.locked = after_.locked;
+            l.includeInExport = after_.includeInExport;
+            l.opacity = std::clamp(after_.opacity, 0.05, 1.0);
+            doc.SetLayers(std::move(layers));
+            doc.SetDirty(true);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ModifyLayerPropertiesCommand::Undo(DocumentModel& doc) {
+    if (!before_.has_value()) return false;
+    auto layers = doc.Layers();
+    for (auto& l : layers) {
+        if (l.id == layerId_) {
+            l = *before_;
+            doc.SetLayers(std::move(layers));
+            doc.SetDirty(true);
+            return true;
+        }
+    }
+    return false;
+}
+
+// MoveLayerCommand
+MoveLayerCommand::MoveLayerCommand(std::size_t fromIndex, std::size_t toIndex)
+    : fromIndex_(fromIndex), toIndex_(toIndex) {}
+
+std::string MoveLayerCommand::Description() const {
+    return "Reordenar capa";
+}
+
+bool MoveLayerCommand::Execute(DocumentModel& doc) {
+    return doc.MoveLayer(fromIndex_, toIndex_);
+}
+
+bool MoveLayerCommand::Undo(DocumentModel& doc) {
+    return doc.MoveLayer(toIndex_, fromIndex_);
+}
+
+// SetActiveLayerCommand
+SetActiveLayerCommand::SetActiveLayerCommand(std::uint64_t newLayerId)
+    : newLayerId_(newLayerId) {}
+
+std::string SetActiveLayerCommand::Description() const {
+    return "Cambiar capa activa";
+}
+
+bool SetActiveLayerCommand::Execute(DocumentModel& doc) {
+    if (doc.FindLayer(newLayerId_) == nullptr) return false;
+    if (!capturedOld_) {
+        oldLayerId_ = doc.ActiveLayerId();
+        capturedOld_ = true;
+    }
+    doc.SetActiveLayerId(newLayerId_);
+    return true;
+}
+
+bool SetActiveLayerCommand::Undo(DocumentModel& doc) {
+    if (!capturedOld_ || doc.FindLayer(oldLayerId_) == nullptr) return false;
+    doc.SetActiveLayerId(oldLayerId_);
+    return true;
+}
+
+// DuplicatePageCommand
+DuplicatePageCommand::DuplicatePageCommand(std::size_t sourcePageIndex, std::size_t insertAtIndex)
+    : sourcePageIndex_(sourcePageIndex), requestedInsertIndex_(insertAtIndex) {}
+
+std::string DuplicatePageCommand::Description() const {
+    return "Duplicar p\xC3\xA1gina";
+}
+
+bool DuplicatePageCommand::Execute(DocumentModel& doc) {
+    auto& pages = doc.MutablePages();
+    if (sourcePageIndex_ >= pages.size()) return false;
+    if (!clonedPage_.has_value()) {
+        PageModel copy = pages[sourcePageIndex_];
+        copy.pageId = doc.AllocatePageId();
+        for (auto& obj : copy.objects) {
+            obj.id = doc.AllocateObjectId();
+            obj.zOrder = doc.AllocateZOrder();
+        }
+        clonedPage_ = std::move(copy);
+    }
+    const std::size_t pos = (requestedInsertIndex_ == static_cast<std::size_t>(-1))
+        ? (sourcePageIndex_ + 1u)
+        : (std::min)(requestedInsertIndex_, pages.size());
+    insertedIndex_ = (std::min)(pos, pages.size());
+    pages.insert(pages.begin() + static_cast<std::ptrdiff_t>(insertedIndex_), *clonedPage_);
+    doc.RebuildLayout();
+    doc.SetDirty(true);
+    return true;
+}
+
+bool DuplicatePageCommand::Undo(DocumentModel& doc) {
+    auto& pages = doc.MutablePages();
+    if (pages.size() <= 1u || insertedIndex_ >= pages.size()) return false;
+    pages.erase(pages.begin() + static_cast<std::ptrdiff_t>(insertedIndex_));
+    doc.RebuildLayout();
+    doc.SetDirty(true);
+    return true;
+}
+
+// SetHtrTextCommand
+SetHtrTextCommand::SetHtrTextCommand(ObjectTarget target, std::uint64_t objectId, std::string newHtrUtf8)
+    : target_(target), objectId_(objectId), newHtrUtf8_(std::move(newHtrUtf8)) {}
+
+std::string SetHtrTextCommand::Description() const {
+    return "Asignar texto reconocido (HTR)";
+}
+
+bool SetHtrTextCommand::Execute(DocumentModel& doc) {
+    AnnotationObject* obj = target_.isCanvas
+        ? doc.FindCanvasObjectMutable(objectId_)
+        : doc.FindPageObjectMutable(target_.pageIndex, objectId_);
+    if (!obj) return false;
+    if (!capturedOld_) {
+        oldHtrUtf8_ = obj->htrRecognizedTextUtf8;
+        capturedOld_ = true;
+    }
+    obj->htrRecognizedTextUtf8 = newHtrUtf8_;
+    doc.SetDirty(true);
+    doc.BumpRevision();
+    return true;
+}
+
+bool SetHtrTextCommand::Undo(DocumentModel& doc) {
+    if (!capturedOld_) return false;
+    AnnotationObject* obj = target_.isCanvas
+        ? doc.FindCanvasObjectMutable(objectId_)
+        : doc.FindPageObjectMutable(target_.pageIndex, objectId_);
+    if (!obj) return false;
+    obj->htrRecognizedTextUtf8 = oldHtrUtf8_;
+    doc.SetDirty(true);
+    doc.BumpRevision();
+    return true;
+}
+
+// SetDocumentMetadataCommand
+SetDocumentMetadataCommand::SetDocumentMetadataCommand(
+    std::optional<std::string> newTitleUtf8,
+    std::optional<DocumentMode> newMode,
+    std::optional<bool> newSpread)
+    : newTitle_(std::move(newTitleUtf8)), newMode_(newMode), newSpread_(newSpread) {}
+
+std::string SetDocumentMetadataCommand::Description() const {
+    return "Actualizar propiedades del documento";
+}
+
+bool SetDocumentMetadataCommand::Execute(DocumentModel& doc) {
+    if (!capturedOld_) {
+        oldTitle_ = doc.Title();
+        oldMode_ = doc.Mode();
+        oldSpread_ = doc.DoublePageSpread();
+        capturedOld_ = true;
+    }
+    if (newTitle_.has_value()) doc.SetTitle(*newTitle_);
+    if (newMode_.has_value()) {
+        doc.SetMode(*newMode_);
+        doc.RebuildLayout();
+    }
+    if (newSpread_.has_value()) doc.SetDoublePageSpread(*newSpread_);
+    doc.SetDirty(true);
+    return true;
+}
+
+bool SetDocumentMetadataCommand::Undo(DocumentModel& doc) {
+    if (!capturedOld_) return false;
+    doc.SetTitle(oldTitle_);
+    if (doc.Mode() != oldMode_) {
+        doc.SetMode(oldMode_);
+        doc.RebuildLayout();
+    }
+    doc.SetDoublePageSpread(oldSpread_);
+    doc.SetDirty(true);
     return true;
 }
 

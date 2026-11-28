@@ -18,6 +18,7 @@
 // ============================================================================
 
 #include "studio_actions.hpp"
+#include "../app_core/agent_parity_bridge.hpp"
 #include "../bridge/calc_bridge.hpp"
 #include "../core/audio_timeline.hpp"
 #include "../core/command_stack.hpp"
@@ -200,8 +201,17 @@ struct StudioCliOptions {
     std::string tecAcademicAuditUrlUtf8;
     std::string tecLiveSmokeUrlUtf8;
 
+    // Phase 1 Agent Parity CLI flags (--run / --script / --export-agent-catalog)
+    std::string runCommandIdUtf8;
+    std::string runArgsJsonUtf8;
+    std::string runScriptPathUtf8;
+    std::string exportAgentCatalogPathUtf8;
+    std::string cliScopesCsvUtf8;
+    bool cliConfirmFlag = false;
+
     bool HasAnyExtendedWorkflow() const noexcept {
-        return !outCudocUtf8.empty() || !outJsonUtf8.empty() || !outDirUtf8.empty() ||
+        return !runCommandIdUtf8.empty() || !runScriptPathUtf8.empty() || !exportAgentCatalogPathUtf8.empty() ||
+               !outCudocUtf8.empty() || !outJsonUtf8.empty() || !outDirUtf8.empty() ||
                !outWavUtf8.empty() || !outPdfUtf8.empty() || !outXlsxUtf8.empty() ||
                !outDocxUtf8.empty() || !outDxfUtf8.empty() || !outHtml5Utf8.empty() ||
                !outKeylogHtmlUtf8.empty() || !outQrHtmlUtf8.empty() || !outErrorbookUtf8.empty() ||
@@ -638,6 +648,13 @@ inline StudioCliOptions ParseArgsUtf8(const std::vector<std::string>& args) {
         else if (a == "--tec-sync-fault-drill" && hasNext(i)) o.tecSyncFaultDrillUrlUtf8 = args[++i];
         else if (a == "--tec-academic-audit" && hasNext(i)) o.tecAcademicAuditUrlUtf8 = args[++i];
         else if (a == "--tec-live-readonly-smoke" && hasNext(i)) o.tecLiveSmokeUrlUtf8 = args[++i];
+        else if (a == "--run" && hasNext(i)) o.runCommandIdUtf8 = args[++i];
+        else if (a == "--doc" && hasNext(i)) o.openPathUtf8 = args[++i];
+        else if (a == "--args" && hasNext(i)) o.runArgsJsonUtf8 = args[++i];
+        else if (a == "--script" && hasNext(i)) o.runScriptPathUtf8 = args[++i];
+        else if (a == "--export-agent-catalog" && hasNext(i)) o.exportAgentCatalogPathUtf8 = args[++i];
+        else if (a == "--scopes" && hasNext(i)) o.cliScopesCsvUtf8 = args[++i];
+        else if (a == "--confirm") o.cliConfirmFlag = true;
     }
     return o;
 }
@@ -659,6 +676,104 @@ inline DispatchResult ExecuteWorkflow(
         std::cerr << msg << "\n";
         return res;
     };
+
+    // 00. Phase 1 Agent Parity CLI: --export-agent-catalog / --run / --script (windowless)
+    if (!opts.exportAgentCatalogPathUtf8.empty()) {
+        CuadernU::Core::PuenteParidadAgente parity;
+        const std::string md = parity.GenerarCatalogoMarkdown();
+        std::string err;
+        if (!detail::WriteTextFile(opts.exportAgentCatalogPathUtf8, md, &err)) {
+            return fail(2, err);
+        }
+        std::cout << md.size() << " bytes escritos en " << opts.exportAgentCatalogPathUtf8 << "\n";
+        res.exitImmediately = true;
+        res.exitCode = 0;
+        return res;
+    }
+
+    if (!opts.runCommandIdUtf8.empty() || !opts.runScriptPathUtf8.empty()) {
+        CuadernU::Core::PuenteParidadAgente parity;
+        if (!opts.openPathUtf8.empty()) {
+            std::string err;
+            if (!parity.Sesion().AbrirArchivoHeadless(Utf8ToWide(opts.openPathUtf8), &err)) {
+                return fail(2, "Error abriendo documento para --run/--script: " + err);
+            }
+        }
+        std::uint32_t scopeMask = CuadernU::Core::MaskOf(CuadernU::Core::AmbitoPermiso::Todos);
+        if (!opts.cliScopesCsvUtf8.empty()) {
+            std::vector<std::string> names;
+            std::istringstream ss(opts.cliScopesCsvUtf8);
+            std::string tok;
+            while (std::getline(ss, tok, ',')) if (!tok.empty()) names.push_back(tok);
+            scopeMask = CuadernU::Core::ParseAmbitosList(names);
+        }
+        const auto actor = CuadernU::Core::IdentidadAgente::AgenteConAmbitos(
+            "cli", CuadernU::Core::CanalEjecucion::Cli, scopeMask, opts.cliConfirmFlag);
+
+        nlohmann::json output;
+        bool allOk = true;
+        if (!opts.runCommandIdUtf8.empty()) {
+            nlohmann::json params = nlohmann::json::object();
+            if (!opts.runArgsJsonUtf8.empty()) {
+                try { params = nlohmann::json::parse(opts.runArgsJsonUtf8); }
+                catch (const std::exception& ex) { return fail(2, std::string("JSON invalido en --args: ") + ex.what()); }
+            }
+            output = parity.DespacharJson({
+                { "operacion", "comando.ejecutar" },
+                { "id", opts.runCommandIdUtf8 },
+                { "params", std::move(params) }
+            }, actor);
+            output["estado"] = parity.Sesion().DescribirEstadoJson();
+            allOk = output.value("ok", false);
+        } else {
+            std::vector<std::uint8_t> rawBytes;
+            std::string err;
+            if (!detail::ReadFileBytesLocal(opts.runScriptPathUtf8, rawBytes, &err)) {
+                return fail(2, err);
+            }
+            nlohmann::json scriptJ;
+            try { scriptJ = nlohmann::json::parse(std::string(rawBytes.begin(), rawBytes.end())); }
+            catch (const std::exception& ex) { return fail(2, std::string("JSON invalido en --script: ") + ex.what()); }
+
+            const nlohmann::json steps = scriptJ.is_array()
+                ? scriptJ
+                : (scriptJ.is_object() && scriptJ.contains("pasos") && scriptJ["pasos"].is_array()
+                    ? scriptJ["pasos"]
+                    : nlohmann::json::array({ scriptJ }));
+            nlohmann::json results = nlohmann::json::array();
+            for (const auto& step : steps) {
+                nlohmann::json r = parity.DespacharJson(step, actor);
+                if (!r.value("ok", false)) allOk = false;
+                results.push_back(std::move(r));
+            }
+            output = { { "ok", allOk }, { "resultados", std::move(results) }, { "estado", parity.Sesion().DescribirEstadoJson() } };
+        }
+
+        {
+            std::vector<std::uint8_t> syncBytes;
+            std::string syncErr;
+            if (CudocStorage::SerializeToBytes(parity.Sesion().doc, syncBytes, &syncErr) && !syncBytes.empty()) {
+                CudocStorage::DeserializeFromBytes(syncBytes.data(), syncBytes.size(), doc, &syncErr);
+            }
+        }
+        if (!opts.outCudocUtf8.empty()) {
+            std::string err;
+            if (!parity.Sesion().GuardarDocumentoHeadless(Utf8ToWide(opts.outCudocUtf8), &err)) {
+                return fail(3, err);
+            }
+        }
+        if (!opts.outJsonUtf8.empty()) {
+            std::string err;
+            if (!detail::WriteTextFile(opts.outJsonUtf8, output.dump(2), &err)) {
+                return fail(3, err);
+            }
+        } else {
+            std::cout << output.dump(2) << "\n";
+        }
+        res.exitImmediately = true;
+        res.exitCode = allOk ? 0 : 1;
+        return res;
+    }
 
     // 0. Multi-Format Interoperability & Notebook Migration Engine (--migrate)
     if (!opts.migratePathUtf8.empty()) {

@@ -169,6 +169,25 @@ target_link_libraries(CuadernuTecIntegration PUBLIC
     academic_tec_mail_triage
 )
 
+add_library(CuadernuAppCore STATIC
+    app_core/permissions.cpp
+    app_core/job_system.cpp
+    app_core/session.cpp
+    app_core/settings_registry.cpp
+    app_core/command_registry.cpp
+    app_core/command_headless_handlers.cpp
+    app_core/ui_registry.cpp
+    app_core/agent_parity_bridge.cpp
+)
+target_compile_definitions(CuadernuAppCore PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(CuadernuAppCore PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CuadernuAppCore PUBLIC
+    DocumentCore
+    CuadernuTecIntegration
+)
+
 add_library(CuadernuMcp STATIC
     mcp/mcp_protocol.cpp
     mcp/mcp_server.cpp
@@ -178,6 +197,7 @@ add_library(CuadernuMcp STATIC
     mcp/mcp_tools_interop_stem.cpp
     mcp/mcp_tools_academic_ai.cpp
     mcp/mcp_tools_capture_test.cpp
+    mcp/mcp_tools_parity.cpp
 )
 target_compile_definitions(CuadernuMcp PUBLIC DOC_STUDIO_HAS_ACADEMIC=1)
 target_compile_definitions(CuadernuMcp PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -186,6 +206,7 @@ if(MSVC)
 endif()
 target_link_libraries(CuadernuMcp PUBLIC
     DocumentCore
+    CuadernuAppCore
     CuadernuTecIntegration
     academic_tec_digital
     academic_horarios_tec
@@ -198,6 +219,11 @@ target_link_libraries(CuadernuMcp PUBLIC
 
 set(CUADERNU_APP_SOURCES
     app/main_studio.cpp
+    app/studio_win32_ui_builder.cpp
+    app/studio_chrome_wnd.cpp
+    app/studio_win32_cmd_bridge.cpp
+    app/studio_viewport_wnd.cpp
+    app/studio_mcp_gui_dispatch.cpp
     app/studio_tec_digital_dialog.cpp
     app/studio_matricula_tec_dialog.cpp
     app/studio_tutor_panel.cpp
@@ -213,6 +239,7 @@ if(MSVC)
 endif()
 target_link_libraries(CuadernU PRIVATE
     DocumentCore
+    CuadernuAppCore
     CuadernuTecIntegration
     CuadernuMcp
     academic_tec_digital
@@ -275,7 +302,7 @@ target_compile_definitions(CuadernuInteropTest PRIVATE _UNICODE UNICODE NOMINMAX
 if(MSVC)
     target_compile_options(CuadernuInteropTest PRIVATE /W4 /utf-8 /EHsc)
 endif()
-target_link_libraries(CuadernuInteropTest PRIVATE DocumentCore tinta_nucleo)
+target_link_libraries(CuadernuInteropTest PRIVATE DocumentCore CuadernuAppCore tinta_nucleo)
 add_test(NAME CuadernuInteropTest COMMAND CuadernuInteropTest)
 
 add_executable(PrintoutTest tests/printout_test.cpp)
@@ -443,6 +470,41 @@ target_include_directories(SyncClockC23Test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(SyncClockC23Test PRIVATE DocumentCore)
 cu_apply_c23_cpp23(SyncClockC23Test)
 add_test(NAME SyncClockC23Test COMMAND SyncClockC23Test)
+
+# Fase 1: Paridad total persona-agente, permisos negativos, MCP round-trip y hilo UI no bloqueante
+add_executable(AgentParityCoverageTest tests/agent_parity_coverage_test.cpp)
+target_compile_definitions(AgentParityCoverageTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(AgentParityCoverageTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(AgentParityCoverageTest PRIVATE CuadernuAppCore CuadernuMcp DocumentCore CuadernuTecIntegration tinta_nucleo gdiplus dwmapi)
+add_test(NAME AgentParityCoverageTest COMMAND AgentParityCoverageTest "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_executable(McpRoundTripTest tests/mcp_round_trip_test.cpp)
+target_compile_definitions(McpRoundTripTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(McpRoundTripTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(McpRoundTripTest PRIVATE CuadernuAppCore CuadernuMcp DocumentCore CuadernuTecIntegration tinta_nucleo gdiplus dwmapi)
+add_dependencies(McpRoundTripTest CuadernU)
+add_test(NAME McpRoundTripTest COMMAND McpRoundTripTest "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:CuadernU>")
+set_tests_properties(McpRoundTripTest PROPERTIES ENVIRONMENT "MUTATION_MASK=0")
+
+add_executable(PermissionNegativeTest tests/permission_negative_test.cpp)
+target_compile_definitions(PermissionNegativeTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(PermissionNegativeTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(PermissionNegativeTest PRIVATE CuadernuAppCore CuadernuMcp DocumentCore CuadernuTecIntegration tinta_nucleo gdiplus dwmapi)
+add_test(NAME PermissionNegativeTest COMMAND PermissionNegativeTest)
+
+add_executable(UiResponsivenessAndJobsTest tests/ui_responsiveness_and_jobs_test.cpp)
+target_compile_definitions(UiResponsivenessAndJobsTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(UiResponsivenessAndJobsTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(UiResponsivenessAndJobsTest PRIVATE CuadernuAppCore DocumentCore tinta_nucleo)
+add_test(NAME UiResponsivenessAndJobsTest COMMAND UiResponsivenessAndJobsTest)
 
 
 

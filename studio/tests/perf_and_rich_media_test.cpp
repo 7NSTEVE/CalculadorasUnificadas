@@ -594,6 +594,14 @@ int main(int argc, char** argv) {
         // Zero raw emojis & zero banned internal API jargon across UI files
         const std::filesystem::path uiFiles[] = {
             srcRoot / "app" / "main_studio.cpp",
+            srcRoot / "app" / "studio_chrome_wnd.cpp",
+            srcRoot / "app" / "studio_win32_cmd_bridge.cpp",
+            srcRoot / "app" / "studio_viewport_wnd.cpp",
+            srcRoot / "app" / "studio_mcp_gui_dispatch.cpp",
+            srcRoot / "app" / "studio_win32_ui_builder.cpp",
+            srcRoot / "app_core" / "command_catalog_table.hpp",
+            srcRoot / "app_core" / "settings_registry.cpp",
+            srcRoot / "app_core" / "ui_registry.cpp",
             srcRoot / "app" / "studio_feature_dialogs.hpp",
             srcRoot / "app" / "studio_closure_dialogs.hpp",
             srcRoot.parent_path() / "ui_glass" / "hig_dialog_theme.hpp"

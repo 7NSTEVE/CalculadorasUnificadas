@@ -1224,8 +1224,19 @@ void TestStaticArchitectureAndHigGuards(const fs::path& docStudioRoot) {
         CHECK(!viewsEmoji);
     }
 
-    const std::string mainSrc = ReadWholeFile(docStudioRoot / "app" / "main_studio.cpp");
+    // main_studio.cpp was modularized in Phase 1: scan every translation unit under studio/app/.
+    std::string mainSrc;
+    {
+        std::error_code ecDir;
+        for (const auto& ent : std::filesystem::directory_iterator(docStudioRoot / "app", ecDir)) {
+            if (ent.is_regular_file() && ent.path().extension() == ".cpp") {
+                mainSrc += ReadWholeFile(ent.path());
+                mainSrc += '\n';
+            }
+        }
+    }
     CHECK(!mainSrc.empty());
+    CHECK(mainSrc.find("wWinMain") != std::string::npos);
     CHECK(mainSrc.find("--tec-demo-data") == std::string::npos);
     CHECK(mainSrc.find("cliTecDemoData") == std::string::npos);
     // Confirm the old static 2-course HorariosTEC demo was removed and replaced with real dialog wiring
