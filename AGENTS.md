@@ -38,7 +38,7 @@ Si existe `private_local/AGENTS_LOCAL.md` (solo en la PC del dueño), sus refere
 <!-- WORKSPACE_HYGIENE_CONTRACT_BEGIN -->
 # Reglas Permanentes de Orden, Clasificación y Anti-Despiche
 
-Estas 8 reglas son **OBLIGATORIAS** para todo agente IA (Antigravity, Codex, Claude, Copilot, OpenCode) y todo desarrollador que toque este proyecto:
+Estas 10 reglas son **OBLIGATORIAS** para todo agente IA (Antigravity, Codex, Claude, Copilot, OpenCode) y todo desarrollador que toque este proyecto:
 
 1. **Raíz Única Obligatoria:** TODO lo relacionado con Calculadoras Unificadas, CuadernU y Document Studio vive exclusivamente en `D:\Proyectos\CalculadorasUnificadas\`. **PROHIBIDO** crear clones, copias, carpetas paralelas, backups manuales ni worktrees en ningún otro lugar (por ejemplo `OneDrive\Desktop`, `E:\Descompilados`, `E:\Proyectos\CuadernU`, `D:\Temp` o `D:\A- Proyectos Antigravity Codex`). Hay **un solo CuadernU**: `studio/` (C++17, Win32 + Direct2D). El prototipo Qt6 de `E:\Proyectos\CuadernU\CuadernU_Windows` no es fuente válida: lo útil se unifica en este repo (`docs/BACKLOG.md`, M-7).
 2. **Lista Blanca Estricta en la Raíz (Cero Archivos Sueltos):** En la raíz de `D:\Proyectos\CalculadorasUnificadas\` solo se permiten:
@@ -51,4 +51,14 @@ Estas 8 reglas son **OBLIGATORIAS** para todo agente IA (Antigravity, Codex, Cla
 6. **Separación Clara de Activos Locales Pesados (`private_local/`):** Instaladores originales (`instaladores_casio/`), runtime DLLs oficiales de Casio (`official_casio_runtime/`), manuales PDF (`manuales/`), tipografía personal (`tipografia_personal/`) e investigación histórica (`investigacion/`) viven exclusivamente en `private_local/` (ignorado por Git y verificado con `git check-ignore`). Las ROMs de emulación permanecen en `assets/roms/` según política del dueño.
 7. **Una Sola Rama: `main` (decisión del dueño, 27-nov-2026):** Prohibido crear ramas, worktrees o copias del árbol. Todo el trabajo va directo en `main`, en commits pequeños que solo incluyen los archivos propios: nada de `git add -A` ni `git commit -a` si hay trabajo ajeno en el árbol. `main` debe seguir compilando y con las pruebas en verde; si un commit deja algo en rojo, se dice en el mensaje y se arregla en el siguiente. Git lo impide: el hook `.githooks/reference-transaction` rechaza crear cualquier rama que no sea `main` (también las de `git worktree add`), y el control de higiene rechaza commits si existe otra rama local o un worktree.
 8. **Puerta de Cierre Obligatoria:** Ninguna tarea puede declararse completada sin ejecutar `D:\DevTools\Python311\python.exe tools/check_workspace_hygiene.py` con código de salida `0`.
+9. **Mínimas Dependencias de Terceros (decisión del dueño, 28-nov-2026):** Cuantas menos dependencias de terceros, mejor: el proyecto debe ser lo más independiente posible.
+   - Orden de preferencia: (1) código propio en este repo; (2) APIs del sistema operativo (Windows: Win32, D3D11, DirectComposition, DirectWrite, Media Foundation, WASAPI, UIA, `Windows.Media.Ocr`; iPad: UIKit, Metal, CoreText, AVFoundation, Vision); (3) solo como último recurso, una biblioteca de terceros.
+   - Una dependencia de terceros nueva entra solo con aprobación explícita del dueño y queda anotada en `THIRD_PARTY_NOTICES.md`.
+   - La que entre se obtiene de forma reproducible: vcpkg con versión fija o copia dentro del repo. **Prohibido** tomarla de rutas sueltas de la máquina (por ejemplo `D:\DevTools\Python311\...\pypdfium2_raw\pdfium.dll`) o descargarla al compilar sin versión fija.
+   - Las que ya existen (zlib, nlohmann/json, SQLite, PDFium) se revisan y se sustituyen por código propio cuando sea razonable.
+10. **Verificación Visual con Capturas (decisión del dueño, 28-nov-2026):** Las funciones de `docs/matriz/matriz_987.csv` (unas 987) se verifican visualmente cuando se implementan. Una fila solo pasa a «Verificado» si, además de su prueba automática y de la revisión de otro agente, tiene **capturas de pantalla de la app real** que muestran la función funcionando.
+    - **Windows:** capturas de `CuadernU.exe` en `build/studio-x64/capturas/<id_de_la_fila>/` (ignoradas por Git).
+    - **iPad:** la app se compila en **GitHub Actions** (job `ios-cuadernu-app` de `.github/workflows/ci-monorepo.yml`, runner de macOS con el simulador de iPad), porque el dueño no tiene Mac. Las capturas salen del simulador y se suben como artefacto del workflow. El código llega a GitHub solo con el procedimiento de publicación del dueño.
+    - La columna `evidencia_pruebas` de la fila apunta a sus capturas o al artefacto. Sin captura, la fila no pasa de «Implementado».
+    - Las capturas las revisa alguien distinto del agente que hizo la función: otro agente o el dueño.
 <!-- WORKSPACE_HYGIENE_CONTRACT_END -->
