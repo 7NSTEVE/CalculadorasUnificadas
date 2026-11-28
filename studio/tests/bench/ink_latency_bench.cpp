@@ -4,6 +4,7 @@
 #include "../../core/doc_types.hpp"
 #include "../../core/document_model.hpp"
 #include "../../core/ink_engine.hpp"
+#include "../../engine/compositor/vitral_compositor.hpp"
 #include "../../render/d2d_renderer.hpp"
 
 #include <cmath>
@@ -322,6 +323,63 @@ InkLatencyBenchResult RunInkLatencyBench(bool quickMode) {
     res.softwareFullFrameMs = MeasurePassOnHwnd(doc, false, sampleCount, synSw, res.methodSoftware);
     res.hardwareFullFrameMs = MeasurePassOnHwnd(doc, true, sampleCount, synHw, res.methodHardware);
     res.syntheticPointerApiUsed = (synSw || synHw);
+
+    // Phase 2: Measure Vitral DirectComposition dedicated Wet-Ink Layer latency over an HWND
+    {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"CuadernU_VitralWetInkBenchWnd";
+        RegisterClassExW(&wc);
+
+        HWND vHwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+            wc.lpszClassName, L"Vitral WetInk Bench", WS_POPUP,
+            60, 60, res.viewportW, res.viewportH,
+            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (vHwnd) {
+            ShowWindow(vHwnd, SW_SHOWNOACTIVATE);
+            Vitral::VitralCompositor comp;
+            if (comp.AttachHwnd(vHwnd, res.viewportW, res.viewportH, true, nullptr)) {
+                res.vitralDirectCompositionUsed = comp.IsDirectCompositionActive();
+                DocStudio::Camera2D cam{};
+                cam.zoom = 1.0;
+                DocStudio::AnnotationObject wetStroke{};
+                wetStroke.kind = DocStudio::ObjectKind::InkStroke;
+                wetStroke.penStyle = DocStudio::InkPenStyle::Fountain;
+                wetStroke.strokeWidth = 2.6;
+                wetStroke.strokeColor = DocStudio::DocColor::RGBA(26, 115, 232, 255);
+
+                // Warm up 2 frames
+                wetStroke.inkPoints.push_back({ 100.0, 200.0, 0.7f, 6.0f, -3.0f, 8 });
+                wetStroke.inkPoints.push_back({ 110.0, 204.0, 0.72f, 6.0f, -3.0f, 16 });
+                (void)comp.PresentWetInkStroke(wetStroke, cam, nullptr, nullptr);
+
+                std::vector<double> wetSamples;
+                wetSamples.reserve(static_cast<std::size_t>(sampleCount));
+                for (int i = 0; i < sampleCount; ++i) {
+                    wetStroke.inkPoints.push_back({
+                        120.0 + (i * 7) % (res.viewportW - 240),
+                        220.0 + std::sin(i * 0.22) * 80.0,
+                        0.68f, 6.0f, -3.0f,
+                        static_cast<std::uint64_t>((i + 3) * 8)
+                    });
+                    if (wetStroke.inkPoints.size() > 64u) wetStroke.inkPoints.erase(wetStroke.inkPoints.begin());
+                    DocStudio::InkPoint pred{};
+                    const bool hasPred = DocStudio::InkEngine::PredictNextInkPoint(wetStroke.inkPoints, pred, 12.0);
+                    double latMs = 0.0;
+                    if (comp.PresentWetInkStroke(wetStroke, cam, hasPred ? &pred : nullptr, &latMs)) {
+                        wetSamples.push_back(latMs);
+                    }
+                }
+                (void)comp.EndWetInkStroke();
+                res.vitralWetInkMs = ComputeStats(std::move(wetSamples));
+                comp.Shutdown();
+            }
+            DestroyWindow(vHwnd);
+        }
+    }
 
     // Pure InkEngine CPU smoothing + prediction microbenchmark (120-point stroke)
     std::vector<DocStudio::InkPoint> rawStroke;

@@ -355,4 +355,118 @@ double FrecuenciaMuestreoHz(const Trazo& trazo, int64_t frecuencia_qpc) {
   return static_cast<double>(muestras.size() - 1) / segundos;
 }
 
+ParametrosPluma ParametrosParaEstilo(EstiloPluma estilo, float estabilizacion) {
+  ParametrosPluma p{};
+  p.estabilizacion = std::clamp(estabilizacion, 0.0f, 1.0f);
+  switch (estilo) {
+    case EstiloPluma::Estilografica:
+      p.exponente_presion = 0.68f;
+      p.factor_ancho_minimo = 0.22f;
+      p.velocidad_ancho_minimo = 2.6f;
+      p.suavizado_ancho = 4;
+      p.taper_inicio = 0.08f;
+      p.taper_fin = 0.10f;
+      p.sensibilidad_inclinacion = 0.30f;
+      p.textura = 0;
+      break;
+    case EstiloPluma::Pincel:
+      p.exponente_presion = 0.58f;
+      p.factor_ancho_minimo = 0.14f;
+      p.velocidad_ancho_minimo = 3.2f;
+      p.suavizado_ancho = 5;
+      p.taper_inicio = 0.12f;
+      p.taper_fin = 0.16f;
+      p.sensibilidad_inclinacion = 0.45f;
+      p.textura = 2;
+      break;
+    case EstiloPluma::Lapiz:
+      p.exponente_presion = 0.85f;
+      p.factor_ancho_minimo = 0.45f;
+      p.velocidad_ancho_minimo = 4.5f;
+      p.suavizado_ancho = 3;
+      p.opacidad = 0.88f;
+      p.sensibilidad_inclinacion = 0.85f;
+      p.textura = 1;
+      break;
+    case EstiloPluma::Resaltador:
+      p.exponente_presion = 1.0f;
+      p.factor_ancho_minimo = 0.92f;
+      p.velocidad_ancho_minimo = 10.0f;
+      p.suavizado_ancho = 2;
+      p.opacidad = 0.36f;
+      p.sensibilidad_inclinacion = 0.0f;
+      p.textura = 3;
+      break;
+    case EstiloPluma::Caligrafia:
+      p.exponente_presion = 0.62f;
+      p.factor_ancho_minimo = 0.18f;
+      p.velocidad_ancho_minimo = 2.2f;
+      p.suavizado_ancho = 4;
+      p.taper_inicio = 0.10f;
+      p.taper_fin = 0.12f;
+      p.sensibilidad_inclinacion = 0.72f;
+      p.textura = 0;
+      break;
+    case EstiloPluma::Boligrafo:
+    default:
+      p.exponente_presion = 0.82f;
+      p.factor_ancho_minimo = 0.42f;
+      p.velocidad_ancho_minimo = 3.8f;
+      p.suavizado_ancho = 3;
+      p.sensibilidad_inclinacion = 0.10f;
+      p.textura = 0;
+      break;
+  }
+  return p;
+}
+
+namespace {
+
+float DistanciaPerpendicular(const Punto& p, const Punto& a, const Punto& b) {
+  const float dx = b.x - a.x;
+  const float dy = b.y - a.y;
+  const float len2 = dx * dx + dy * dy;
+  if (len2 <= 1e-10f) {
+    return Longitud(Resta(p, a));
+  }
+  const float t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0f, 1.0f);
+  const Punto proj{ a.x + t * dx, a.y + t * dy };
+  return Longitud(Resta(p, proj));
+}
+
+void RdpMarcar(const std::vector<Muestra>& pts, size_t primero, size_t ultimo,
+               float tol, std::vector<uint8_t>& conservar) {
+  if (ultimo <= primero + 1) return;
+  float maxDist = -1.0f;
+  size_t idxMax = primero;
+  for (size_t i = primero + 1; i < ultimo; ++i) {
+    const float d = DistanciaPerpendicular(pts[i].posicion, pts[primero].posicion, pts[ultimo].posicion);
+    if (d > maxDist) {
+      maxDist = d;
+      idxMax = i;
+    }
+  }
+  if (maxDist > tol) {
+    conservar[idxMax] = 1;
+    RdpMarcar(pts, primero, idxMax, tol, conservar);
+    RdpMarcar(pts, idxMax, ultimo, tol, conservar);
+  }
+}
+
+}  // namespace
+
+std::vector<Muestra> SimplificarRdp(const std::vector<Muestra>& muestras, float tolerancia) {
+  if (muestras.size() <= 2 || tolerancia <= 0.0f) return muestras;
+  std::vector<uint8_t> conservar(muestras.size(), 0);
+  conservar.front() = 1;
+  conservar.back() = 1;
+  RdpMarcar(muestras, 0, muestras.size() - 1, tolerancia, conservar);
+  std::vector<Muestra> out;
+  out.reserve(muestras.size());
+  for (size_t i = 0; i < muestras.size(); ++i) {
+    if (conservar[i]) out.push_back(muestras[i]);
+  }
+  return out;
+}
+
 }  // namespace tinta

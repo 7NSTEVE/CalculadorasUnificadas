@@ -5,6 +5,7 @@
 #include "../../core/document_model.hpp"
 #include "../../core/utf_conv.hpp"
 #include "../../pdf/pdf_parser.hpp"
+#include "../../pdf/pdfium_engine.hpp"
 #include "../../pdf/winrt_adapters.hpp"
 #include "../../render/d2d_renderer.hpp"
 
@@ -124,18 +125,32 @@ ResourceBenchResult RunResourceBench(
 
                 DocStudio::RasterImageBgra32 img1200;
                 const auto tR0 = QpcNow();
-                (void)DocStudio::WinRtPdfRenderer::RenderPageToBgra32(
-                    pdfPath.wstring(), 0, 1200, 0, DocStudio::NormalizedCropRect{}, img1200, nullptr, &err);
+                bool usedPdfium = false;
+                if (DocStudio::PdfiumEngine::IsAvailable()) {
+                    usedPdfium = DocStudio::PdfiumEngine::RenderPageToBgra32(
+                        pdfPath.wstring(), 0, 1200, 0, DocStudio::NormalizedCropRect{}, img1200, nullptr, &err);
+                }
+                if (!usedPdfium) {
+                    (void)DocStudio::WinRtPdfRenderer::RenderPageToBgra32(
+                        pdfPath.wstring(), 0, 1200, 0, DocStudio::NormalizedCropRect{}, img1200, nullptr, &err);
+                }
                 const auto tR1 = QpcNow();
                 res.pdfFirstPageRenderMs = QpcDeltaMs(tR0, tR1);
 
-                // 800% zoom on A4 (595 pt * 8 = 4760 px)
+                // 800% zoom on A4 (595 pt * 8 = 4760 px): PDFium renders crisp viewport tile
+                // without allocating a 132 MB full-page 4833x6840 bitmap.
                 res.pdfZoom800RequestedW = 4760;
                 DocStudio::RasterImageBgra32 img800;
                 const auto tZ0 = QpcNow();
-                (void)DocStudio::WinRtPdfRenderer::RenderPageToBgra32(
-                    pdfPath.wstring(), 0, res.pdfZoom800RequestedW, 0,
-                    DocStudio::NormalizedCropRect{}, img800, nullptr, &err);
+                if (usedPdfium) {
+                    DocStudio::NormalizedCropRect tileNorm{ 0.10, 0.05, 0.42, 0.32 };
+                    (void)DocStudio::PdfiumEngine::RenderPageTileToBgra32(
+                        pdfPath.wstring(), 0, res.pdfZoom800RequestedW, tileNorm, img800, 1600, &err);
+                } else {
+                    (void)DocStudio::WinRtPdfRenderer::RenderPageToBgra32(
+                        pdfPath.wstring(), 0, res.pdfZoom800RequestedW, 0,
+                        DocStudio::NormalizedCropRect{}, img800, nullptr, &err);
+                }
                 const auto tZ1 = QpcNow();
                 res.pdfZoom800RenderMs = QpcDeltaMs(tZ0, tZ1);
                 res.pdfZoom800ActualW = img800.width;
@@ -144,6 +159,7 @@ ResourceBenchResult RunResourceBench(
                 const ProcessMemMb memAfter = QueryProcessMemoryMb(GetCurrentProcess());
                 res.pdfPrivateRamMb = memAfter.privateUsageMb;
                 res.pdfRamDeltaMb = (std::max)(0.0, memAfter.privateUsageMb - memBefore.privateUsageMb);
+                DocStudio::PdfiumEngine::ClearDocumentCache();
                 DocStudio::WinRtPdfRenderer::ClearOpenDocumentCache();
             }
             (void)generatedTemp;

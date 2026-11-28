@@ -244,6 +244,8 @@ struct InkLatencyBenchResult {
     int viewportH = 720;
     LatencyStats softwareFullFrameMs{};
     LatencyStats hardwareFullFrameMs{};
+    LatencyStats vitralWetInkMs{};
+    bool vitralDirectCompositionUsed = false;
     LatencyStats inkSmoothPredictUs{};
     std::string notes;
 };

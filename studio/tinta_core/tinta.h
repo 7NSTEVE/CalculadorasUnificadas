@@ -157,6 +157,24 @@ struct ParametrosPrediccion {
   float umbral_curvatura = 0.30f;
 };
 
+enum class EstiloPluma {
+  Boligrafo = 0,
+  Estilografica = 1,
+  Pincel = 2,
+  Lapiz = 3,
+  Resaltador = 4,
+  Caligrafia = 5,
+};
+
+// Construye los parámetros unificados de pluma compartidos entre Windows y iPad.
+ParametrosPluma ParametrosParaEstilo(EstiloPluma estilo,
+                                     float estabilizacion = 0.2f);
+
+// Simplificación geométrica Ramer-Douglas-Peucker conservando extremos, presión,
+// inclinación y marcas de tiempo QPC.
+std::vector<Muestra> SimplificarRdp(const std::vector<Muestra>& muestras,
+                                    float tolerancia = 0.65f);
+
 // Extrapola la continuación del trazo hacia delante en el tiempo.
 //
 // Las muestras devueltas **se dibujan pero no se guardan**: en cuanto llegan las

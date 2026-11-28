@@ -10,6 +10,7 @@
 #include "../core/structured_database.hpp"
 #include "../core/utf_conv.hpp"
 #include "../pdf/flexcil_study_overlay.hpp"
+#include "../pdf/pdfium_engine.hpp"
 #include "../media/native_video_engine.hpp"
 
 #include <d2d1.h>
@@ -412,14 +413,27 @@ void PageRenderCache::WorkerLoop() {
         };
         RasterImageBgra32 rendered;
         const std::wstring wpath = Utf8ToWide(job.key.sourcePdfPath);
-        const bool ok = WinRtPdfRenderer::RenderPageToBgra32(
-            wpath,
-            job.key.sourcePageIndex0,
-            job.key.widthBucketPx,
-            job.key.rotationDeg,
-            crop,
-            rendered,
-            &stop_);
+        bool ok = false;
+        if (PdfiumEngine::IsAvailable()) {
+            ok = PdfiumEngine::RenderPageToBgra32(
+                wpath,
+                job.key.sourcePageIndex0,
+                job.key.widthBucketPx,
+                job.key.rotationDeg,
+                crop,
+                rendered,
+                &stop_);
+        }
+        if (!ok) {
+            ok = WinRtPdfRenderer::RenderPageToBgra32(
+                wpath,
+                job.key.sourcePageIndex0,
+                job.key.widthBucketPx,
+                job.key.rotationDeg,
+                crop,
+                rendered,
+                &stop_);
+        }
 
         {
             std::lock_guard<std::mutex> lk(queueMtx_);

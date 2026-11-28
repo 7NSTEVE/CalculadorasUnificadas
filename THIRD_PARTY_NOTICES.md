@@ -9,3 +9,7 @@ This repository is licensed under the **GNU General Public License v3.0 (GPL-3.0
 
 ## Frontend Visualization Libraries (Offline Vendored)
 - **`assets/cuadernu/tutor_web/vendor/three.module.js` & `three.core.js`**: **Three.js r187** (MIT License, see `assets/cuadernu/tutor_web/vendor/LICENCIA_THREE.txt`), bundled locally for 100% offline WebGL2 interactive 3D physics visuals inside CuadernU.
+
+## Native Document & Indexing Engines (CuadernU Phase 2)
+- **PDFium (`pdfium.dll`, dynamically loaded via `studio/pdf/pdfium_engine.cpp`)**: **BSD-3-Clause / Apache-2.0 License** (Copyright 2014 The PDFium Authors). Used for tiled high-DPI PDF rendering, character-exact text extraction, hyperlinks, and bookmarks.
+- **SQLite3 + FTS5 (`sqlite3`, linked via vcpkg in `studio/core/global_fts_index.cpp`)**: **Public Domain** (https://www.sqlite.org/copyright.html). Used for persistent cross-notebook full-text search across typed text, PDF text, handwriting recognition, audio transcripts, and image OCR.

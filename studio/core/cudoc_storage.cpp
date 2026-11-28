@@ -1,4 +1,5 @@
 #include "cudoc_storage.hpp"
+#include "cudoc_v2/cudoc_v2.hpp"
 #include "utf_conv.hpp"
 #include "zip_container.hpp"
 
@@ -921,6 +922,9 @@ bool CudocStorage::DeserializeFromBytes(
     DocumentModel& outDoc,
     std::string* outErr)
 {
+    if (CudocV2Storage::IsCudocV2Buffer(bytes, size)) {
+        return CudocV2Storage::DeserializeFromBytes(bytes, size, outDoc, outErr);
+    }
     ZipArchive zip;
     if (!zip.Deserialize(bytes, size, outErr)) {
         return false;

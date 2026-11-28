@@ -141,6 +141,17 @@ public:
     }
     void ClearExtensionPayloads() { extensionPayloads_.clear(); }
 
+    // Phase 2 (.cudoc v2): CRDT-ready append-only operation log persisted alongside document chunks
+    const std::vector<CrdtOpRecord>& CrdtOps() const noexcept { return crdtOps_; }
+    void SetCrdtOps(std::vector<CrdtOpRecord> ops) { crdtOps_ = std::move(ops); ++revision_; }
+    void AppendCrdtOp(CrdtOpRecord op) {
+        if (op.seq == 0) op.seq = crdtOps_.size() + 1u;
+        if (op.lamportClock == 0) op.lamportClock = op.seq;
+        crdtOps_.push_back(std::move(op));
+        dirty_ = true;
+        ++revision_;
+    }
+
 private:
     DocumentMode mode_ = DocumentMode::PaginatedPdf;
     std::string titleUtf8_ = "Sin t\xC3\xADtulo";
@@ -173,6 +184,7 @@ private:
 
     std::unordered_map<std::string, std::vector<std::uint8_t>> assets_;
     std::unordered_map<std::string, std::string> extensionPayloads_;
+    std::vector<CrdtOpRecord> crdtOps_;
 };
 
 // Shared Unicode case-folding + optional Latin accent stripping for Full-Text Vault indexing

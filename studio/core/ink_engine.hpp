@@ -3,6 +3,7 @@
 #include "command_stack.hpp"
 #include "doc_types.hpp"
 #include "document_model.hpp"
+#include "../tinta_core/tinta.h"
 
 #include <cstdint>
 #include <utility>
@@ -143,5 +144,13 @@ void UpdateMagneticConnectors(
     DocumentModel& doc,
     ObjectTarget target,
     std::uint64_t movedObjectId);
+
+// Phase 2: Unified cross-platform ink core bridges (Windows + iPad share exact tinta_core geometry)
+tinta::EstiloPluma ToTintaCorePenStyle(InkPenStyle style) noexcept;
+tinta::ParametrosPluma ToTintaCoreParams(InkPenStyle style, double stabilization) noexcept;
+tinta::Trazo ToTintaCoreStroke(const AnnotationObject& obj);
+tinta::Contorno BuildUnifiedStrokeContour(const AnnotationObject& obj);
+std::vector<tinta::Vertice> TessellateUnifiedStroke(const AnnotationObject& obj, int capSegments = 8);
+std::vector<InkPoint> SimplifyStrokeRdp(const std::vector<InkPoint>& pts, double tolerancePt = 0.65);
 
 } // namespace DocStudio::InkEngine

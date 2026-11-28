@@ -115,7 +115,22 @@ enum class InkPenStyle : std::uint8_t {
     Fountain = 1,
     Brush = 2,
     Pencil = 3,
-    Highlighter = 4
+    Highlighter = 4,
+    Calligraphy = 5
+};
+
+enum class PageExtentMode : std::uint8_t {
+    Fixed = 0,
+    Infinite = 1
+};
+
+struct CrdtOpRecord {
+    std::uint64_t seq = 0;
+    std::uint64_t lamportClock = 0;
+    std::string actorIdUtf8;
+    std::string objectUuid;
+    std::string opKindUtf8;      // "upsert_object", "delete_object", "page_geom", "layer_set", etc.
+    std::string payloadJsonUtf8;
 };
 
 enum class MathSubMode : std::uint8_t {
@@ -286,6 +301,11 @@ struct AnnotationObject {
     int gifFrameCount = 0;
     int gifAvgDelayMs = 100;
 
+    // Phase 2 (.cudoc v2): durable cross-device object UUID, SHA-256 content addressing & local-space ink anchoring
+    std::string stableUuid;
+    std::string assetSha256;
+    bool anchorInLocalCoords = false; // true: anchorOffset is normalized [0..1] in parent object's local frame (survives scale/rotate/crop)
+
     void RecomputeBounds() noexcept {
         if (kind == ObjectKind::InkStroke) {
             if (inkPoints.empty()) {
@@ -358,6 +378,14 @@ struct PageModel {
     int rotationDeg = 0;     // 0, 90, 180, 270
     NormalizedCropRect crop{};
     PaperPattern background = PaperPattern::Plain;
+
+    // Phase 2 / 3.2-bis: 64-bit independent per-axis geometry (Fixed / Infinite roll / Infinite strip / Infinite 2D board)
+    PageExtentMode widthExtent = PageExtentMode::Fixed;
+    PageExtentMode heightExtent = PageExtentMode::Fixed;
+    std::string paperPresetIdUtf8 = "A4"; // A3, A4, A5, B5, Letter, Legal, Tabloid, 16:9, 4:3, Square, Custom
+    std::string extentUnitUtf8 = "pt";    // mm, cm, in, pt, px
+    std::string pageTitleUtf8;
+    std::string sectionNameUtf8;
 
     // If sourced from an existing PDF file (plus portable asset key inside .cudoc)
     bool hasPdfSource = false;

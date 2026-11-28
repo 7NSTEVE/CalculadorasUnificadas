@@ -47,14 +47,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:/vcpkg/installed/x64-windows
-          key: cuadernu-vcpkg-x64-zlib-nlohmann-v1
+          key: cuadernu-vcpkg-x64-zlib-nlohmann-sqlite3-v2
 
-      - name: Install CuadernU vcpkg dependencies (zlib, nlohmann-json)
+      - name: Install CuadernU vcpkg dependencies (zlib, nlohmann-json, sqlite3)
         shell: pwsh
         run: |
           $vcpkg = $env:VCPKG_INSTALLATION_ROOT
           if (-not $vcpkg) { $vcpkg = "C:\vcpkg" }
-          & "$vcpkg\vcpkg.exe" install zlib:x64-windows nlohmann-json:x64-windows
+          & "$vcpkg\vcpkg.exe" install zlib:x64-windows nlohmann-json:x64-windows sqlite3:x64-windows
 
       - name: Configure CuadernU (build/studio-x64)
         shell: pwsh

@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../tools/cmake/C23Cpp23Standards.cmake")
 
 find_package(ZLIB REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
 
 # Unified pure C++ engine harvested from sibling CuadernU/nativo/tinta/nucleo
 add_library(tinta_nucleo STATIC
@@ -54,6 +55,8 @@ set(DOC_CORE_SOURCES
     core/document_model.cpp
     core/command_stack.cpp
     core/cudoc_storage.cpp
+    core/cudoc_v2/cudoc_v2.cpp
+    core/global_fts_index.cpp
     core/ink_engine.cpp
     core/knowledge_graph.cpp
     core/notebook_vault.cpp
@@ -72,6 +75,7 @@ set(DOC_CORE_SOURCES
     bridge/calc_bridge.cpp
     pdf/pdf_parser.cpp
     pdf/pdf_writer.cpp
+    pdf/pdfium_engine.cpp
     pdf/winrt_adapters.cpp
     pdf/pdf_signer.cpp
     pdf/interop_openxml.cpp
@@ -83,6 +87,8 @@ set(DOC_CORE_SOURCES
     interop/printout_engine.cpp
     media/native_video_engine.cpp
     media/webview2_html_host.cpp
+    engine/rhi/vitral_rhi.cpp
+    engine/compositor/vitral_compositor.cpp
     render/d2d_renderer.cpp
     tutor/tutor_whiteboard_protocol.cpp
     tutor/tutor_document_baker.cpp
@@ -110,6 +116,10 @@ target_link_libraries(DocumentCore PUBLIC
     tinta_nucleo
     ZLIB::ZLIB
     nlohmann_json::nlohmann_json
+    unofficial::sqlite3::sqlite3
+    d3d11
+    dxgi
+    dcomp
     d2d1
     dwrite
     windowscodecs
@@ -505,6 +515,61 @@ if(MSVC)
 endif()
 target_link_libraries(UiResponsivenessAndJobsTest PRIVATE CuadernuAppCore DocumentCore tinta_nucleo)
 add_test(NAME UiResponsivenessAndJobsTest COMMAND UiResponsivenessAndJobsTest)
+
+# Fase 2: .cudoc v2 incremental, unificacion tinta_core, Vitral GPU DirectComposition, PDFium y SQLite FTS5
+set(_CUADERNU_PDFIUM_DLL "D:/DevTools/Python311/Lib/site-packages/pypdfium2_raw/pdfium.dll")
+if(EXISTS "${_CUADERNU_PDFIUM_DLL}")
+    add_custom_command(TARGET CuadernU POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_CUADERNU_PDFIUM_DLL}"
+            "$<TARGET_FILE_DIR:CuadernU>/pdfium.dll"
+    )
+    add_custom_command(TARGET CuadernuBench POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_CUADERNU_PDFIUM_DLL}"
+            "$<TARGET_FILE_DIR:CuadernuBench>/pdfium.dll"
+    )
+endif()
+
+add_executable(CudocV2StorageTest tests/cudoc_v2_storage_test.cpp)
+target_compile_definitions(CudocV2StorageTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(CudocV2StorageTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CudocV2StorageTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME CudocV2StorageTest COMMAND CudocV2StorageTest)
+
+add_executable(TintaCoreUnificationTest tests/tinta_core_unification_test.cpp)
+target_compile_definitions(TintaCoreUnificationTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(TintaCoreUnificationTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(TintaCoreUnificationTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME TintaCoreUnificationTest COMMAND TintaCoreUnificationTest)
+
+add_executable(VitralGpuCompositorTest tests/vitral_gpu_compositor_test.cpp)
+target_compile_definitions(VitralGpuCompositorTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(VitralGpuCompositorTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(VitralGpuCompositorTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME VitralGpuCompositorTest COMMAND VitralGpuCompositorTest)
+
+add_executable(PdfiumEngineTest tests/pdfium_engine_test.cpp)
+target_compile_definitions(PdfiumEngineTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(PdfiumEngineTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(PdfiumEngineTest PRIVATE DocumentCore tinta_nucleo psapi)
+add_test(NAME PdfiumEngineTest COMMAND PdfiumEngineTest)
+
+add_executable(GlobalFtsIndexTest tests/global_fts_index_test.cpp)
+target_compile_definitions(GlobalFtsIndexTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(GlobalFtsIndexTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(GlobalFtsIndexTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME GlobalFtsIndexTest COMMAND GlobalFtsIndexTest)
 
 
 

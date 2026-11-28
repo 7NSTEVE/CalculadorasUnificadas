@@ -217,6 +217,8 @@ int main(int argc, char** argv) {
             { "viewport", { { "w", ink.viewportW }, { "h", ink.viewportH } } },
             { "software_full_frame_ms", StatsToJson(ink.softwareFullFrameMs) },
             { "hardware_full_frame_ms", StatsToJson(ink.hardwareFullFrameMs) },
+            { "vitral_wet_ink_ms", StatsToJson(ink.vitralWetInkMs) },
+            { "vitral_direct_composition_used", ink.vitralDirectCompositionUsed },
             { "ink_smooth_predict_us", StatsToJson(ink.inkSmoothPredictUs) },
             { "notes", ink.notes }
         } },
@@ -273,6 +275,9 @@ int main(int argc, char** argv) {
               << " ms, p95=" << ink.softwareFullFrameMs.p95 << " ms (n=" << ink.softwareFullFrameMs.samples << ")\n"
               << "Ink HW full-frame (" << ink.methodHardware << "): p50=" << ink.hardwareFullFrameMs.p50
               << " ms, p95=" << ink.hardwareFullFrameMs.p95 << " ms (n=" << ink.hardwareFullFrameMs.samples << ")\n"
+              << "Ink Vitral Wet-Ink Layer (dcomp=" << (ink.vitralDirectCompositionUsed ? "on" : "off")
+              << "): p50=" << ink.vitralWetInkMs.p50 << " ms, p95=" << ink.vitralWetInkMs.p95
+              << " ms (n=" << ink.vitralWetInkMs.samples << ")\n"
               << "Ink CPU smooth+predict: p50=" << ink.inkSmoothPredictUs.p50
               << " us, p95=" << ink.inkSmoothPredictUs.p95 << " us\n";
     if (res.idleMeasured) {

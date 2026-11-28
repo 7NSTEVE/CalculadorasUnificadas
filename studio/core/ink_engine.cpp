@@ -574,6 +574,60 @@ bool PredictNextInkPoint(
     double lookaheadMs)
 {
     if (pts.size() < 2 || lookaheadMs <= 0.0) return false;
+    const double clampedLook = std::clamp(lookaheadMs, 1.0, 20.0);
+
+    // Phase 2 unification: delegate >=3 sample prediction directly to shared studio/tinta_core
+    // (curvature-clamped velocity + damped acceleration identical across Windows and iPad).
+    if (pts.size() >= 3) {
+        constexpr std::int64_t kQpcHz = 10'000'000; // 100 ns ticks
+        tinta::Trazo trazo{};
+        const std::size_t startIdx = (pts.size() > 8u) ? (pts.size() - 8u) : 0u;
+        trazo.muestras.reserve(pts.size() - startIdx);
+        std::uint64_t synthMs = 0;
+        for (std::size_t i = startIdx; i < pts.size(); ++i) {
+            const auto& p = pts[i];
+            if (i == startIdx) {
+                synthMs = p.timestampMs;
+            } else {
+                const std::uint64_t nextT = (p.timestampMs > synthMs) ? p.timestampMs : (synthMs + 8ull);
+                synthMs = nextT;
+            }
+            tinta::Muestra m{};
+            m.posicion = { static_cast<float>(p.x), static_cast<float>(p.y) };
+            m.presion = p.pressure;
+            m.inclinacion_x = p.tiltXDeg * 0.0174532925f;
+            m.inclinacion_y = p.tiltYDeg * 0.0174532925f;
+            m.tiempo_qpc = static_cast<std::int64_t>(synthMs) * (kQpcHz / 1000);
+            trazo.muestras.push_back(m);
+        }
+        tinta::ParametrosPrediccion params{};
+        params.ms_adelante = static_cast<float>(clampedLook);
+        params.muestras_ajuste = 5;
+        params.pasos = 3;
+        params.factor_aceleracion = 0.45f;
+        params.distancia_maxima_px = 34.0f;
+        params.umbral_curvatura = 0.35f;
+
+        const auto pred = tinta::PredecirContinuacion(trazo, params, kQpcHz);
+        if (pred.empty()) {
+            // tinta_core deliberately suppressed prediction (e.g. sharp curvature / hairpin reversal)
+            return false;
+        }
+        const auto& lastP = pred.back();
+        const double dx = static_cast<double>(lastP.posicion.x) - pts.back().x;
+        const double dy = static_cast<double>(lastP.posicion.y) - pts.back().y;
+        if (std::hypot(dx, dy) >= 0.35) {
+            outPredicted = pts.back();
+            outPredicted.x = static_cast<double>(lastP.posicion.x);
+            outPredicted.y = static_cast<double>(lastP.posicion.y);
+            if (lastP.tiene_presion()) outPredicted.pressure = lastP.presion;
+            outPredicted.timestampMs = pts.back().timestampMs + static_cast<std::uint64_t>(std::lround(clampedLook));
+            return true;
+        }
+        return false;
+    }
+
+    // 2-sample linear velocity fallback when only 2 points have been captured so far
     const InkPoint& p1 = pts.back();
     const InkPoint& p0 = pts[pts.size() - 2];
     double dtMs = 8.0;
@@ -582,8 +636,6 @@ bool PredictNextInkPoint(
     }
     const double vx = (p1.x - p0.x) / dtMs;
     const double vy = (p1.y - p0.y) / dtMs;
-    const double clampedLook = std::clamp(lookaheadMs, 1.0, 20.0);
-    // Damping factor 0.65 prevents overshoot on sharp corners
     const double dx = std::clamp(vx * clampedLook * 0.65, -24.0, 24.0);
     const double dy = std::clamp(vy * clampedLook * 0.65, -24.0, 24.0);
     if (std::hypot(dx, dy) < 0.35) return false;
@@ -954,6 +1006,105 @@ void UpdateMagneticConnectors(
             doc.BumpRevision();
         }
     }
+}
+
+tinta::EstiloPluma ToTintaCorePenStyle(InkPenStyle style) noexcept {
+    switch (style) {
+    case InkPenStyle::Fountain:    return tinta::EstiloPluma::Estilografica;
+    case InkPenStyle::Brush:       return tinta::EstiloPluma::Pincel;
+    case InkPenStyle::Pencil:      return tinta::EstiloPluma::Lapiz;
+    case InkPenStyle::Highlighter: return tinta::EstiloPluma::Resaltador;
+    case InkPenStyle::Calligraphy: return tinta::EstiloPluma::Caligrafia;
+    case InkPenStyle::Ballpoint:
+    default:                       return tinta::EstiloPluma::Boligrafo;
+    }
+}
+
+tinta::ParametrosPluma ToTintaCoreParams(InkPenStyle style, double stabilization) noexcept {
+    return tinta::ParametrosParaEstilo(
+        ToTintaCorePenStyle(style),
+        static_cast<float>(std::clamp(stabilization, 0.0, 1.0)));
+}
+
+tinta::Trazo ToTintaCoreStroke(const AnnotationObject& obj) {
+    tinta::Trazo tr{};
+    tr.id_colaboracion = obj.stableUuid;
+    tr.ancho_base = static_cast<float>((std::max)(0.4, obj.strokeWidth));
+    tr.color_argb =
+        (static_cast<std::uint32_t>(obj.strokeColor.a) << 24) |
+        (static_cast<std::uint32_t>(obj.strokeColor.r) << 16) |
+        (static_cast<std::uint32_t>(obj.strokeColor.g) << 8) |
+        static_cast<std::uint32_t>(obj.strokeColor.b);
+    tr.resaltador = obj.isHighlighter || (obj.penStyle == InkPenStyle::Highlighter);
+    const InkPenStyle effectiveStyle = tr.resaltador ? InkPenStyle::Highlighter : obj.penStyle;
+    const tinta::ParametrosPluma pp = ToTintaCoreParams(effectiveStyle, obj.stabilization);
+    tr.estilo_persistente = true;
+    tr.estilo.opacidad = tr.resaltador ? 0.36f : static_cast<float>(std::clamp(obj.opacity, 0.05, 1.0));
+    tr.estilo.exponente_presion = pp.exponente_presion;
+    tr.estilo.factor_ancho_minimo = pp.factor_ancho_minimo;
+    tr.estilo.velocidad_ancho_minimo = pp.velocidad_ancho_minimo;
+    tr.estilo.suavizado_ancho = pp.suavizado_ancho;
+    tr.estilo.estabilizacion = pp.estabilizacion;
+    tr.estilo.taper_inicio = pp.taper_inicio;
+    tr.estilo.taper_fin = pp.taper_fin;
+    tr.estilo.sensibilidad_inclinacion = pp.sensibilidad_inclinacion;
+    tr.estilo.textura = pp.textura;
+    tr.estilo.nivel_refinado = pp.nivel_refinado;
+
+    tr.muestras.reserve(obj.inkPoints.size());
+    for (const auto& pt : obj.inkPoints) {
+        tinta::Muestra m{};
+        m.posicion = { static_cast<float>(pt.x), static_cast<float>(pt.y) };
+        m.presion = std::clamp(pt.pressure, 0.0f, 1.0f);
+        m.inclinacion_x = pt.tiltXDeg * 0.0174532925f;
+        m.inclinacion_y = pt.tiltYDeg * 0.0174532925f;
+        m.tiempo_qpc = static_cast<std::int64_t>(pt.timestampMs) * 10'000; // 10 MHz QPC ticks
+        tr.muestras.push_back(m);
+    }
+    return tr;
+}
+
+tinta::Contorno BuildUnifiedStrokeContour(const AnnotationObject& obj) {
+    const tinta::Trazo tr = ToTintaCoreStroke(obj);
+    const InkPenStyle effectiveStyle = (obj.isHighlighter || obj.penStyle == InkPenStyle::Highlighter)
+        ? InkPenStyle::Highlighter : obj.penStyle;
+    return tinta::CalcularContorno(tr, ToTintaCoreParams(effectiveStyle, obj.stabilization));
+}
+
+std::vector<tinta::Vertice> TessellateUnifiedStroke(const AnnotationObject& obj, int capSegments) {
+    const tinta::Trazo tr = ToTintaCoreStroke(obj);
+    const InkPenStyle effectiveStyle = (obj.isHighlighter || obj.penStyle == InkPenStyle::Highlighter)
+        ? InkPenStyle::Highlighter : obj.penStyle;
+    return tinta::TeselarTrazo(tr, ToTintaCoreParams(effectiveStyle, obj.stabilization), (std::max)(3, capSegments));
+}
+
+std::vector<InkPoint> SimplifyStrokeRdp(const std::vector<InkPoint>& pts, double tolerancePt) {
+    if (pts.size() <= 2 || tolerancePt <= 0.0) return pts;
+    std::vector<tinta::Muestra> muestras;
+    muestras.reserve(pts.size());
+    for (const auto& p : pts) {
+        tinta::Muestra m{};
+        m.posicion = { static_cast<float>(p.x), static_cast<float>(p.y) };
+        m.presion = p.pressure;
+        m.inclinacion_x = p.tiltXDeg;
+        m.inclinacion_y = p.tiltYDeg;
+        m.tiempo_qpc = static_cast<std::int64_t>(p.timestampMs);
+        muestras.push_back(m);
+    }
+    const auto reduced = tinta::SimplificarRdp(muestras, static_cast<float>(tolerancePt));
+    std::vector<InkPoint> out;
+    out.reserve(reduced.size());
+    for (const auto& m : reduced) {
+        InkPoint p{};
+        p.x = static_cast<double>(m.posicion.x);
+        p.y = static_cast<double>(m.posicion.y);
+        p.pressure = m.presion;
+        p.tiltXDeg = m.inclinacion_x;
+        p.tiltYDeg = m.inclinacion_y;
+        p.timestampMs = static_cast<std::uint64_t>((std::max<std::int64_t>)(0, m.tiempo_qpc));
+        out.push_back(p);
+    }
+    return out;
 }
 
 } // namespace DocStudio::InkEngine
