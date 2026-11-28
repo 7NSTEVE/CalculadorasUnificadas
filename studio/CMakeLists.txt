@@ -665,6 +665,28 @@ endif()
 target_link_libraries(UiaParityAndVitralDesignTest PRIVATE CuadernuVitralUi CuadernuAppCore DocumentCore CuadernuTecIntegration tinta_nucleo uiautomationcore)
 add_test(NAME UiaParityAndVitralDesignTest COMMAND UiaParityAndVitralDesignTest)
 
+# Fase 6: Puente multiplataforma C ABI FFI para iPadOS/Metal + App Intents
+add_library(CuadernuIpadBridge STATIC
+    c_api/cuadernu_ipad_bridge.cpp
+)
+target_compile_definitions(CuadernuIpadBridge PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(CuadernuIpadBridge PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CuadernuIpadBridge PUBLIC
+    CuadernuAppCore
+    DocumentCore
+    CuadernuTecIntegration
+)
+
+add_executable(IpadFfiBridgeTest tests/ipad_ffi_bridge_test.cpp)
+target_compile_definitions(IpadFfiBridgeTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(IpadFfiBridgeTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(IpadFfiBridgeTest PRIVATE CuadernuIpadBridge CuadernuAppCore DocumentCore CuadernuTecIntegration tinta_nucleo)
+add_test(NAME IpadFfiBridgeTest COMMAND IpadFfiBridgeTest "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
 
 
 
