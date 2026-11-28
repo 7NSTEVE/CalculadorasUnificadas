@@ -7,6 +7,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace DocStudio {
@@ -75,6 +77,21 @@ public:
         std::size_t size,
         std::vector<std::int16_t>& outSamples,
         std::uint32_t& outSampleRateHz);
+
+    // 4:1 IMA-ADPCM audio codec (< 30 MB/hour at 16 kHz mono = 28.8 MB/h) + per-stroke recording binding
+    static bool EncodeImaAdpcm(
+        const std::vector<std::int16_t>& samples,
+        std::uint32_t sampleRateHz,
+        std::vector<std::uint8_t>& outAdpcmBytes);
+
+    static bool DecodeImaAdpcm(
+        const std::uint8_t* adpcmBytes,
+        std::size_t size,
+        std::vector<std::int16_t>& outSamples,
+        std::uint32_t& outSampleRateHz);
+
+    void BindStrokeToRecording(std::uint64_t strokeId, const std::string& recordingIdUtf8, std::uint64_t timestampMs);
+    bool LookupStrokeRecording(std::uint64_t strokeId, std::string& outRecordingIdUtf8, std::uint64_t& outTimestampMs) const;
 
     void StartRecording(std::uint32_t sampleRateHz = 16000);
     void AppendSamples(const std::int16_t* samples, std::size_t count);
@@ -196,6 +213,7 @@ private:
     std::thread playThread_;
     std::string whisperExePathUtf8_;
     std::string whisperModelPathUtf8_;
+    std::unordered_map<std::uint64_t, std::pair<std::string, std::uint64_t>> strokeRecordingMap_;
 };
 
 } // namespace DocStudio

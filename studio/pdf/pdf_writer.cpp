@@ -725,7 +725,7 @@ struct PdfBuilder {
     }
 
     std::uint32_t AddHighlightExtGState(double alpha = 0.36) {
-        return AddObject("<</Type /ExtGState /ca " + FmtNum(alpha) + " /CA " + FmtNum(alpha) + ">>");
+        return AddObject("<</Type /ExtGState /ca " + FmtNum(alpha) + " /CA " + FmtNum(alpha) + " /BM /Multiply>>");
     }
 
     struct UnicodeGlyphRef {
@@ -1203,6 +1203,16 @@ void EmitAnnotationObjectOps(
     auto ty = [&](double y) { return y + offsetY; };
 
     ss << "q\n";
+    if (std::abs(obj.rotationDeg) > 1e-4) {
+        const double cx = tx(obj.bounds.x + obj.bounds.w * 0.5);
+        const double cy = ty(obj.bounds.y + obj.bounds.h * 0.5);
+        const double rad = obj.rotationDeg * 3.14159265358979323846 / 180.0;
+        const double cs = std::cos(rad);
+        const double sn = std::sin(rad);
+        ss << "1 0 0 1 " << FmtNum(cx) << ' ' << FmtNum(cy) << " cm "
+           << FmtNum(cs) << ' ' << FmtNum(sn) << ' ' << FmtNum(-sn) << ' ' << FmtNum(cs) << " 0 0 cm "
+           << "1 0 0 1 " << FmtNum(-cx) << ' ' << FmtNum(-cy) << " cm\n";
+    }
     if (obj.isHighlighter || obj.strokeColor.a < 220) {
         ss << "/GSAlpha gs\n";
     }
@@ -1808,7 +1818,53 @@ bool PdfWriter::ExportDocumentToBytes(
                 }
                 pgBody << ">>";
             }
-            pgBody << ">> /Contents " << cid << " 0 R>>";
+            std::vector<std::uint32_t> pageAnnots;
+            for (const auto& obj : pg.objects) {
+                if (!doc.IsLayerVisible(obj.layerId) || !doc.IsLayerExportable(obj.layerId)) continue;
+                const double x0 = obj.bounds.x - pg.widthPt * pg.crop.left;
+                const double yTop = obj.bounds.y - pg.heightPt * pg.crop.top;
+                const double y0 = (std::max)(0.0, h - (yTop + obj.bounds.h));
+                const double x1 = x0 + (std::max)(4.0, obj.bounds.w);
+                const double y1 = (std::max)(y0 + 4.0, h - yTop);
+                if (!obj.linkUrlUtf8.empty()) {
+                    std::ostringstream an;
+                    an << "<</Type /Annot /Subtype /Link /Rect [" << FmtNum(x0) << ' ' << FmtNum(y0) << ' '
+                       << FmtNum(x1) << ' ' << FmtNum(y1) << "] /Border [0 0 0] /A <</S /URI /URI "
+                       << EscapePdfLiteralString(obj.linkUrlUtf8) << ">>>>";
+                    pageAnnots.push_back(builder.AddObject(an.str()));
+                } else if (obj.kind == ObjectKind::TextBox && (obj.fillColor.a > 0 || obj.textUtf8.find("[Comentario]") != std::string::npos)) {
+                    std::ostringstream an;
+                    an << "<</Type /Annot /Subtype /Text /Rect [" << FmtNum(x0) << ' ' << FmtNum(y0) << ' '
+                       << FmtNum(x1) << ' ' << FmtNum(y1) << "] /Contents "
+                       << EscapePdfLiteralString(obj.textUtf8) << " /F 4>>";
+                    pageAnnots.push_back(builder.AddObject(an.str()));
+                } else if (obj.kind == ObjectKind::InkStroke && obj.inkPoints.size() >= 2) {
+                    std::ostringstream an;
+                    an << "<</Type /Annot /Subtype /Ink /Rect [" << FmtNum(x0) << ' ' << FmtNum(y0) << ' '
+                       << FmtNum(x1) << ' ' << FmtNum(y1) << "] /C ["
+                       << FmtNum(obj.strokeColor.r / 255.0) << ' ' << FmtNum(obj.strokeColor.g / 255.0) << ' '
+                       << FmtNum(obj.strokeColor.b / 255.0) << "] /CA " << FmtNum(obj.isHighlighter ? 0.36 : (obj.strokeColor.a / 255.0))
+                       << " /InkList [[";
+                    const std::size_t maxPts = (std::min<std::size_t>)(obj.inkPoints.size(), 64u);
+                    for (std::size_t pi = 0; pi < maxPts; ++pi) {
+                        if (pi > 0) an << ' ';
+                        an << FmtNum(obj.inkPoints[pi].x - pg.widthPt * pg.crop.left) << ' '
+                           << FmtNum(h - (obj.inkPoints[pi].y - pg.heightPt * pg.crop.top));
+                    }
+                    an << "]] /F 4>>";
+                    pageAnnots.push_back(builder.AddObject(an.str()));
+                }
+            }
+            if (!pageAnnots.empty()) {
+                pgBody << ">> /Annots [";
+                for (std::size_t ai = 0; ai < pageAnnots.size(); ++ai) {
+                    if (ai > 0) pgBody << ' ';
+                    pgBody << pageAnnots[ai] << " 0 R";
+                }
+                pgBody << "] /Contents " << cid << " 0 R>>";
+            } else {
+                pgBody << ">> /Contents " << cid << " 0 R>>";
+            }
             builder.SetObject(pageId, pgBody.str());
             pageIds.push_back(pageId);
         }
@@ -1823,8 +1879,44 @@ bool PdfWriter::ExportDocumentToBytes(
     pagesDict << "]>>";
     builder.SetObject(pagesRootId, pagesDict.str());
 
+    // Emit native PDF /Outlines bookmark tree (document outline items or per-page fallback)
+    std::uint32_t outlinesRootId = 0;
+    if (!pageIds.empty()) {
+        struct BmEntry { std::string title; std::size_t pageIdx; };
+        std::vector<BmEntry> bms;
+        for (const auto& bm : doc.Bookmarks()) {
+            if (bm.pageIndex < pageIds.size()) bms.push_back({ bm.titleUtf8.empty() ? ("Pagina " + std::to_string(bm.pageIndex + 1)) : bm.titleUtf8, bm.pageIndex });
+        }
+        if (bms.empty()) {
+            for (std::size_t pi = 0; pi < pageIds.size(); ++pi) {
+                bms.push_back({ "Pagina " + std::to_string(pi + 1), pi });
+            }
+        }
+        outlinesRootId = builder.AllocId();
+        std::vector<std::uint32_t> bmIds;
+        bmIds.reserve(bms.size());
+        for (std::size_t i = 0; i < bms.size(); ++i) bmIds.push_back(builder.AllocId());
+        for (std::size_t i = 0; i < bms.size(); ++i) {
+            std::ostringstream ob;
+            ob << "<</Title " << EscapePdfLiteralString(bms[i].title) << " /Parent " << outlinesRootId << " 0 R "
+               << "/Dest [" << pageIds[bms[i].pageIdx] << " 0 R /Fit]";
+            if (i > 0) ob << " /Prev " << bmIds[i - 1] << " 0 R";
+            if (i + 1 < bms.size()) ob << " /Next " << bmIds[i + 1] << " 0 R";
+            ob << ">>";
+            builder.SetObject(bmIds[i], ob.str());
+        }
+        std::ostringstream oroot;
+        oroot << "<</Type /Outlines /First " << bmIds.front() << " 0 R /Last " << bmIds.back()
+              << " 0 R /Count " << bmIds.size() << ">>";
+        builder.SetObject(outlinesRootId, oroot.str());
+    }
+
     builder.FinalizeUnicodeFonts();
-    const std::uint32_t catalogId = builder.AddObject("<</Type /Catalog /Pages " + std::to_string(pagesRootId) + " 0 R>>");
+    std::ostringstream cat;
+    cat << "<</Type /Catalog /Pages " << pagesRootId << " 0 R";
+    if (outlinesRootId != 0) cat << " /Outlines " << outlinesRootId << " 0 R";
+    cat << ">>";
+    const std::uint32_t catalogId = builder.AddObject(cat.str());
     outPdfBytes = builder.Finalize(catalogId);
     return true;
 }

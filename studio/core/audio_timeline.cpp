@@ -1316,4 +1316,149 @@ MeetingMinutesReport AudioTimelineSession::GenerateCalendarMeetingNotesFromIcs(
     return rep;
 }
 
+namespace {
+constexpr int kImaIndexTable[16] = {
+    -1, -1, -1, -1, 2, 4, 6, 8,
+    -1, -1, -1, -1, 2, 4, 6, 8
+};
+constexpr int kImaStepTable[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
+    19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+    50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+    130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
+    337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+    876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
+    2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
+    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+};
+} // namespace
+
+bool AudioTimelineSession::EncodeImaAdpcm(
+    const std::vector<std::int16_t>& samples,
+    std::uint32_t sampleRateHz,
+    std::vector<std::uint8_t>& outAdpcmBytes)
+{
+    outAdpcmBytes.clear();
+    if (samples.empty() || sampleRateHz < 8000u) return false;
+    // Header (16 bytes): "CUAD" (4) + sampleRate (4) + sampleCount (4) + initPred (2) + initIdx (1) + reserved (1)
+    const std::uint32_t n = static_cast<std::uint32_t>(samples.size());
+    outAdpcmBytes.reserve(16u + (samples.size() + 1u) / 2u);
+    outAdpcmBytes.push_back('C'); outAdpcmBytes.push_back('U');
+    outAdpcmBytes.push_back('A'); outAdpcmBytes.push_back('D');
+    auto pushU32 = [&](std::uint32_t v) {
+        outAdpcmBytes.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+        outAdpcmBytes.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+        outAdpcmBytes.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFFu));
+        outAdpcmBytes.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFFu));
+    };
+    pushU32(sampleRateHz);
+    pushU32(n);
+    int predictor = static_cast<int>(samples[0]);
+    int stepIdx = 0;
+    outAdpcmBytes.push_back(static_cast<std::uint8_t>(predictor & 0xFF));
+    outAdpcmBytes.push_back(static_cast<std::uint8_t>((predictor >> 8) & 0xFF));
+    outAdpcmBytes.push_back(static_cast<std::uint8_t>(stepIdx));
+    outAdpcmBytes.push_back(0u);
+
+    bool highNibble = false;
+    std::uint8_t packed = 0;
+    for (std::size_t i = 1; i < samples.size(); ++i) {
+        const int step = kImaStepTable[stepIdx];
+        int diff = static_cast<int>(samples[i]) - predictor;
+        int code = 0;
+        if (diff < 0) { code = 8; diff = -diff; }
+        int diffq = step >> 3;
+        if (diff >= step) { code |= 4; diff -= step; diffq += step; }
+        if (diff >= (step >> 1)) { code |= 2; diff -= (step >> 1); diffq += (step >> 1); }
+        if (diff >= (step >> 2)) { code |= 1; diffq += (step >> 2); }
+        if (code & 8) predictor -= diffq;
+        else predictor += diffq;
+        predictor = std::clamp(predictor, -32768, 32767);
+        stepIdx = std::clamp(stepIdx + kImaIndexTable[code], 0, 88);
+
+        if (!highNibble) {
+            packed = static_cast<std::uint8_t>(code & 0x0F);
+            highNibble = true;
+        } else {
+            packed |= static_cast<std::uint8_t>((code & 0x0F) << 4);
+            outAdpcmBytes.push_back(packed);
+            packed = 0;
+            highNibble = false;
+        }
+    }
+    if (highNibble) outAdpcmBytes.push_back(packed);
+    return true;
+}
+
+bool AudioTimelineSession::DecodeImaAdpcm(
+    const std::uint8_t* adpcmBytes,
+    std::size_t size,
+    std::vector<std::int16_t>& outSamples,
+    std::uint32_t& outSampleRateHz)
+{
+    outSamples.clear();
+    outSampleRateHz = 0;
+    if (!adpcmBytes || size < 16u) return false;
+    if (adpcmBytes[0] != 'C' || adpcmBytes[1] != 'U' || adpcmBytes[2] != 'A' || adpcmBytes[3] != 'D') return false;
+    auto readU32 = [&](std::size_t off) -> std::uint32_t {
+        return static_cast<std::uint32_t>(adpcmBytes[off]) |
+               (static_cast<std::uint32_t>(adpcmBytes[off + 1]) << 8) |
+               (static_cast<std::uint32_t>(adpcmBytes[off + 2]) << 16) |
+               (static_cast<std::uint32_t>(adpcmBytes[off + 3]) << 24);
+    };
+    const std::uint32_t sr = readU32(4);
+    const std::uint32_t n = readU32(8);
+    if (sr < 8000u || n == 0u) return false;
+    const std::size_t needPayload = (static_cast<std::size_t>(n - 1u) + 1u) / 2u;
+    if (size < 16u + needPayload) return false;
+
+    int predictor = static_cast<std::int16_t>(
+        static_cast<std::uint16_t>(adpcmBytes[12]) |
+        (static_cast<std::uint16_t>(adpcmBytes[13]) << 8));
+    int stepIdx = std::clamp<int>(adpcmBytes[14], 0, 88);
+
+    outSampleRateHz = sr;
+    outSamples.reserve(n);
+    outSamples.push_back(static_cast<std::int16_t>(predictor));
+
+    for (std::size_t i = 1; i < n; ++i) {
+        const std::size_t byteIdx = 16u + (i - 1u) / 2u;
+        const int code = ((i - 1u) % 2u == 0u) ? (adpcmBytes[byteIdx] & 0x0F) : ((adpcmBytes[byteIdx] >> 4) & 0x0F);
+        const int step = kImaStepTable[stepIdx];
+        int diffq = step >> 3;
+        if (code & 4) diffq += step;
+        if (code & 2) diffq += (step >> 1);
+        if (code & 1) diffq += (step >> 2);
+        if (code & 8) predictor -= diffq;
+        else predictor += diffq;
+        predictor = std::clamp(predictor, -32768, 32767);
+        stepIdx = std::clamp(stepIdx + kImaIndexTable[code], 0, 88);
+        outSamples.push_back(static_cast<std::int16_t>(predictor));
+    }
+    return true;
+}
+
+void AudioTimelineSession::BindStrokeToRecording(
+    std::uint64_t strokeId,
+    const std::string& recordingIdUtf8,
+    std::uint64_t timestampMs)
+{
+    std::lock_guard<std::mutex> lk(audioMutex_);
+    strokeRecordingMap_[strokeId] = { recordingIdUtf8, timestampMs };
+}
+
+bool AudioTimelineSession::LookupStrokeRecording(
+    std::uint64_t strokeId,
+    std::string& outRecordingIdUtf8,
+    std::uint64_t& outTimestampMs) const
+{
+    std::lock_guard<std::mutex> lk(audioMutex_);
+    const auto it = strokeRecordingMap_.find(strokeId);
+    if (it == strokeRecordingMap_.end()) return false;
+    outRecordingIdUtf8 = it->second.first;
+    outTimestampMs = it->second.second;
+    return true;
+}
+
 } // namespace DocStudio

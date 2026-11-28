@@ -690,6 +690,14 @@ endif()
 target_link_libraries(IpadFfiBridgeTest PRIVATE CuadernuIpadBridge CuadernuAppCore DocumentCore CuadernuTecIntegration tinta_nucleo)
 add_test(NAME IpadFfiBridgeTest COMMAND IpadFfiBridgeTest "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+add_executable(MatrixDeepClosureTest tests/matrix_deep_closure_test.cpp)
+target_compile_definitions(MatrixDeepClosureTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(MatrixDeepClosureTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(MatrixDeepClosureTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME MatrixDeepClosureTest COMMAND MatrixDeepClosureTest)
+
 
 
 

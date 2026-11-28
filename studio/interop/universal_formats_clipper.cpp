@@ -356,6 +356,27 @@ std::string UniversalFormatsInterop::ExportPageToSvg(const DocumentModel& doc, s
                     << "\" width=\"" << o.bounds.w << "\" height=\"" << o.bounds.h
                     << "\" fill=\"none\" stroke=\"" << colHex << "\" stroke-width=\"" << o.strokeWidth << "\"/>\n";
             }
+        } else if (o.kind == ObjectKind::Image && !o.pngBytes.empty()) {
+            static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string b64;
+            b64.reserve(((o.pngBytes.size() + 2u) / 3u) * 4u);
+            for (std::size_t i = 0; i < o.pngBytes.size(); i += 3u) {
+                const std::uint32_t b0 = o.pngBytes[i];
+                const std::uint32_t b1 = (i + 1u < o.pngBytes.size()) ? o.pngBytes[i + 1u] : 0u;
+                const std::uint32_t b2 = (i + 2u < o.pngBytes.size()) ? o.pngBytes[i + 2u] : 0u;
+                const std::uint32_t tri = (b0 << 16) | (b1 << 8) | b2;
+                b64.push_back(kB64[(tri >> 18) & 0x3Fu]);
+                b64.push_back(kB64[(tri >> 12) & 0x3Fu]);
+                b64.push_back((i + 1u < o.pngBytes.size()) ? kB64[(tri >> 6) & 0x3Fu] : '=');
+                b64.push_back((i + 2u < o.pngBytes.size()) ? kB64[tri & 0x3Fu] : '=');
+            }
+            svg << "  <image x=\"" << o.bounds.x << "\" y=\"" << o.bounds.y
+                << "\" width=\"" << o.bounds.w << "\" height=\"" << o.bounds.h << "\"";
+            if (std::abs(o.rotationDeg) > 1e-4) {
+                svg << " transform=\"rotate(" << o.rotationDeg << " "
+                    << (o.bounds.x + o.bounds.w * 0.5) << " " << (o.bounds.y + o.bounds.h * 0.5) << ")\"";
+            }
+            svg << " href=\"data:image/png;base64," << b64 << "\"/>\n";
         } else if (!o.textUtf8.empty() || !o.formulaExprUtf8.empty()) {
             const std::string txt = !o.formulaExprUtf8.empty()
                 ? (o.formulaExprUtf8 + " = " + o.evaluatedResultUtf8)

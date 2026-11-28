@@ -1,5 +1,6 @@
 #include "whiteboard_and_geometry.hpp"
 #include "cudoc_v2/cudoc_v2.hpp"
+#include "image_processing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -509,6 +510,28 @@ bool ApplyImageTransformHandle(
 bool FlipObjectWithAnchoredInk(DocumentModel& doc, ObjectTarget target, std::uint64_t parentId, bool horizontal) {
     AnnotationObject* obj = FindObjMut(doc, target, parentId);
     if (!obj || obj->lockedInPlace) return false;
+    if (obj->kind == ObjectKind::Image && !obj->pngBytes.empty()) {
+        ImageProc::RgbaImage img{};
+        if (ImageProc::DecodeImageBytesWic(obj->pngBytes.data(), obj->pngBytes.size(), img) && img.Valid()) {
+            ImageProc::RgbaImage flipped{};
+            flipped.width = img.width;
+            flipped.height = img.height;
+            flipped.rgba.resize(img.rgba.size());
+            for (int y = 0; y < img.height; ++y) {
+                for (int x = 0; x < img.width; ++x) {
+                    const int sx = horizontal ? (img.width - 1 - x) : x;
+                    const int sy = horizontal ? y : (img.height - 1 - y);
+                    const std::size_t dst = (static_cast<std::size_t>(y) * static_cast<std::size_t>(img.width) + static_cast<std::size_t>(x)) * 4u;
+                    const std::size_t src = (static_cast<std::size_t>(sy) * static_cast<std::size_t>(img.width) + static_cast<std::size_t>(sx)) * 4u;
+                    std::memcpy(&flipped.rgba[dst], &img.rgba[src], 4u);
+                }
+            }
+            std::vector<std::uint8_t> reEncoded;
+            if (ImageProc::EncodeRgbaToPngWic(flipped, reEncoded) && !reEncoded.empty()) {
+                obj->pngBytes = std::move(reEncoded);
+            }
+        }
+    }
     const AnnotationObject parentSnap = *obj;
 
     auto flipChild = [&](AnnotationObject& ch) {
