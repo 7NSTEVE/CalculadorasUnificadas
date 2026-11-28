@@ -8,6 +8,7 @@ Enforces the 8 Permanent Anti-Chaos Rules documented in AGENTS.md:
   3. Single Source of Truth for native C++ cores (exact count = 1 for each core anchor file).
   4. git check-ignore verification on private_local/ and build/.
   5. Zero stray build-* / out_test / .agents directories inside the repo.
+  6. No matrix row marked implemented or verified without screenshots (AGENTS.md, rule 10).
 
 Usage:
   python tools/check_workspace_hygiene.py            # full workspace check
@@ -121,6 +122,50 @@ def run_git(args: list[str]) -> tuple[int, str]:
 def matches_forbidden(name: str) -> bool:
     low = name.lower()
     return any(fnmatch.fnmatch(low, pat.lower()) for pat in FORBIDDEN_PATTERNS)
+
+
+# Visual evidence gate (owner decision 2026-11-28, AGENTS.md rule 10): no matrix row may claim
+# "Implementado completamente" or "Verificado por otro agente" without screenshots of the real app.
+# Accepted evidence: a Windows capture under build/studio-x64/capturas/ (.png) or the GitHub
+# Actions run that holds the iPad simulator screenshots.
+MATRIX_REL = "docs/matriz/matriz_987.csv"
+CAPTURE_RE = re.compile(
+    r"(build/studio-x64/capturas/[^;\s,|]+\.png|https://github\.com/[^\s;,|]+/actions/runs/\d+)",
+    re.IGNORECASE,
+)
+
+
+def visual_evidence_violations(text: str, check_files: bool) -> list[str]:
+    import csv
+    import io
+
+    missing: list[str] = []
+    broken: list[str] = []
+    for row in csv.DictReader(io.StringIO(text, newline="")):
+        estado = (row.get("estado_implementacion") or "").strip()
+        verif = (row.get("verificacion_independiente") or "").strip()
+        if estado != "Implementado completamente" and verif != "Verificado por otro agente":
+            continue
+        rid = row.get("id") or "?"
+        refs = CAPTURE_RE.findall((row.get("evidencia_pruebas") or "").replace("\\", "/"))
+        if not refs:
+            missing.append(rid)
+            continue
+        if check_files:
+            for ref in refs:
+                if ref.lower().startswith("build/") and not (ROOT / ref).is_file():
+                    broken.append(f"{rid}: {ref}")
+    errors: list[str] = []
+    if missing:
+        more = " ..." if len(missing) > 12 else ""
+        errors.append(
+            f"[SIN_EVIDENCIA_VISUAL] {len(missing)} fila(s) de {MATRIX_REL} dicen implementado o "
+            f"verificado sin capturas en 'evidencia_pruebas' (AGENTS.md, regla 10): "
+            f"{', '.join(missing[:12])}{more}"
+        )
+    for b in broken[:12]:
+        errors.append(f"[CAPTURA_INEXISTENTE] {b} no existe (AGENTS.md, regla 10)")
+    return errors
 
 
 # Private words gate (owner decision 2026-11-27). The word list lives only on the owner's PC,
@@ -255,6 +300,22 @@ def main() -> int:
                     f = ROOT / rel
                     if f.is_file():
                         errors.extend(private_word_hits(rel, f.read_bytes(), banned, allowed))
+
+    # 3c. Visual evidence gate on the 987-row matrix (AGENTS.md, rule 10). With --staged it checks
+    # the staged matrix only when the commit touches it; otherwise the file on disk.
+    matrix_text = None
+    if args.staged:
+        rc, staged_names = run_git(["diff", "--cached", "--name-only"])
+        if rc == 0 and MATRIX_REL in staged_names.splitlines():
+            blob = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", f":{MATRIX_REL}"],
+                                  capture_output=True)
+            if blob.returncode == 0:
+                matrix_text = blob.stdout.decode("utf-8-sig", errors="replace")
+    elif (ROOT / MATRIX_REL).is_file():
+        matrix_text = (ROOT / MATRIX_REL).read_text(encoding="utf-8-sig", errors="replace")
+    if matrix_text is not None:
+        in_ci = bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"))
+        errors.extend(visual_evidence_violations(matrix_text, check_files=not in_ci))
 
     # 4. Full workspace walk (when not --staged)
     if not args.staged:
