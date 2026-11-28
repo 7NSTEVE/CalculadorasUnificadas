@@ -546,6 +546,17 @@ target_link_libraries(WindowCommandsTest PRIVATE CuadernuAppCore CuadernuMcp Doc
 add_dependencies(WindowCommandsTest CuadernU)
 add_test(NAME WindowCommandsTest COMMAND WindowCommandsTest "$<TARGET_FILE:CuadernU>" "${CMAKE_CURRENT_BINARY_DIR}/prueba_ventana_ordenes")
 
+# Paridad ventana <-> registro: cada orden sin diálogo hace lo mismo en la ventana real y sin ventana.
+add_executable(WindowRegistryParityTest tests/window_registry_parity_test.cpp)
+target_compile_definitions(WindowRegistryParityTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(WindowRegistryParityTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(WindowRegistryParityTest PRIVATE CuadernuAppCore CuadernuMcp DocumentCore CuadernuTecIntegration tinta_nucleo gdiplus dwmapi)
+add_dependencies(WindowRegistryParityTest CuadernU)
+add_test(NAME WindowRegistryParityTest COMMAND WindowRegistryParityTest "$<TARGET_FILE:CuadernU>" "${CMAKE_CURRENT_BINARY_DIR}/prueba_paridad_ventana")
+set_tests_properties(WindowRegistryParityTest PROPERTIES TIMEOUT 900)
+
 add_executable(PermissionNegativeTest tests/permission_negative_test.cpp)
 target_compile_definitions(PermissionNegativeTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
 if(MSVC)
