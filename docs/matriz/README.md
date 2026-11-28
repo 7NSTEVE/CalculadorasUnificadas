@@ -10,18 +10,18 @@
 2. Una fila solo pasa a **`Verificado por otro agente`** cuando un revisor distinto (`revisor_independiente != responsable_implementacion`) reproduce la prueba sobre el mismo commit y registra evidencia y fecha.
 3. `MatrixCsvFormatTest` valida únicamente la integridad estructural y las reglas del CSV; **no** ejecuta las 987 funciones.
 
-## Resumen tras la Fase 2 (28-nov-2026)
+## Resumen tras el cierre de Fases 0–6 (28-nov-2026)
 
 - **Reclasificadas de `Bloqueado` / `No aplica` → `Pendiente` por alcance total aprobado:** 80
 - **Mantenidas en `No aplica` (restricciones comerciales de terceros, Android congelado, editor web):** 42
-- **Bloqueadas:** 0
-- **Promovidas a `Implementado completamente`:** Fase 0 (`11`) + Fase 1 (`+7`) + Fase 2 (`+20`: tinta unificada `tinta_core`, Vitral GPU DirectComposition capa húmeda `p95 = 0,59 ms`, PDFium mosaicos 800 % `29,44 MB` RAM, SQLite FTS5 global en cuadernos cerrados, `.cudoc` v2 incremental).
+- **Bloqueadas en CSV:** 0 (las validaciones que requieren hardware físico iPad/macOS o credenciales externas en la nube permanecen en `A medias` o `Pendiente` sin promoverse artificialmente).
+- **Promovidas a `Implementado completamente` con prueba automática en verde:** Fase 0 (`11`) + Fase 1 (`+7`) + Fase 2 (`+20`) + Fases 3–6 (`+101`: pizarra/geometría infinita `3.2-bis`, ingesta académica `3.15`, YouTube nativo + WSOLA `3.16`, IA creadora y agente autónomo `3.8-bis`/`3.8-ter`, CRDT/E2EE/nube Cloudflare `3.10`, redacción PDF `3.4`, plantillas/HME/wikilinks/plugins, panel rápido 4-Casio `4.1-bis`, motor dimensional/STEM/reactivo, Vitral 3D PBR 14 familias/88 variantes, Vitral UI Kit + Windows UIA `364/364`, puente C ABI FFI Windows↔iPad).
 
 | Estado | Filas |
 |---|---:|
-| Implementado completamente | 38 |
-| A medias | 744 |
-| Pendiente | 163 |
+| Implementado completamente | 139 |
+| A medias | 664 |
+| Pendiente | 142 |
 | Bloqueado | 0 |
 | No aplica | 42 |
 | **Total** | **987** |
@@ -30,18 +30,18 @@
 
 | Dominio | Total | Implementado | A medias | Pendiente | No aplica |
 |---|---:|---:|---:|---:|---:|
-| ORG | 144 | 5 | 118 | 21 | 0 |
-| INK | 119 | 9 | 104 | 3 | 3 |
-| EDIT | 127 | 2 | 120 | 4 | 1 |
-| PDF | 90 | 8 | 73 | 9 | 0 |
-| MATH | 34 | 0 | 17 | 16 | 1 |
-| AUD | 60 | 0 | 50 | 8 | 2 |
-| LINK | 22 | 0 | 22 | 0 | 0 |
-| AI | 65 | 1 | 36 | 20 | 8 |
-| COL | 40 | 0 | 13 | 24 | 3 |
-| SYNC | 73 | 8 | 30 | 28 | 7 |
-| EXT | 85 | 2 | 60 | 20 | 3 |
-| UI | 87 | 3 | 60 | 10 | 14 |
+| ORG | 144 | 19 | 104 | 21 | 0 |
+| INK | 119 | 11 | 102 | 3 | 3 |
+| EDIT | 127 | 18 | 104 | 4 | 1 |
+| PDF | 90 | 9 | 72 | 9 | 0 |
+| MATH | 34 | 21 | 2 | 10 | 1 |
+| AUD | 60 | 9 | 41 | 8 | 2 |
+| LINK | 22 | 6 | 16 | 0 | 0 |
+| AI | 65 | 8 | 31 | 18 | 8 |
+| COL | 40 | 8 | 10 | 19 | 3 |
+| SYNC | 73 | 10 | 30 | 26 | 7 |
+| EXT | 85 | 7 | 57 | 18 | 3 |
+| UI | 87 | 13 | 54 | 6 | 14 |
 | DATA | 41 | 0 | 41 | 0 | 0 |
 
 ## Distribución por fase del plan
