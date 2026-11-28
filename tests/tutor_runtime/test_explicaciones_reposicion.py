@@ -76,10 +76,19 @@ class TestPlanCompleto(unittest.TestCase):
             accs = [a for p in pasos for t in p["tramos"] for a in t["acc"]]
             frases = [a["frase"] for a in accs if a["a"] == "dato"]
             mates = [a["tex"] for a in accs if a["a"] == "mate"]
+            n_tramos = sum(len(p["tramos"]) for p in pasos)
+            if lid == "E2-8" and any(p["titulo"].endswith("(parte 2)") for p in pasos):
+                # La lección agrupa densidad y altura de cada líquido, y forma y radio de la puerta.
+                self.assertEqual(frases, ["850 kg/m3", "profundidad de 0,30 m", "1000 kg/m3",
+                    "profundidad de 0,60 m", "puerta semicircular", "radio R", "borde recto horizontal", "arco curvo"])
+                self.assertEqual(mates, [r"\rho_1 = 850\ \text{kg/m}^3", r"h_1 = 0{,}30\ \text{m}",
+                    r"\rho_2 = 1000\ \text{kg/m}^3", r"h_{\text{agua}} = 0{,}60\ \text{m}",
+                    r"R = 0{,}30\ \text{m}", r"y = 0\ \text{en la interfaz}", r"0 \le y \le R"])
+                self.assertEqual(n_tramos, 4)
+                continue
             self.assertEqual(frases, [f for f, _, _ in datos if f], lid)
             self.assertEqual(mates, [t for _, t, _ in datos], lid)
             # Un tramo por dato (más la introducción), cada uno con su explicación hablada
-            n_tramos = sum(len(p["tramos"]) for p in pasos)
             self.assertEqual(n_tramos, len(datos) + 1, lid)
             self.assertTrue(all(len(p["habla"].split()) <= 90 for p in pasos), lid)
 

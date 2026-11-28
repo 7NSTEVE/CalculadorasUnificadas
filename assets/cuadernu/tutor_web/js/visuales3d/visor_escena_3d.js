@@ -91,7 +91,7 @@ export function soportaEscena3D(modelo) {
 }
 
 export class VisorEscena3D {
-  constructor(apoyo, { alAmpliar = null, alAlternar2D = null, tiene2D = false } = {}) {
+  constructor(apoyo, { alAmpliar = null, alAlternar2D = null, tiene2D = false, mostrarIncisos = true } = {}) {
     this.apoyo = apoyo || {};
     this.modelo = this.apoyo.modelo || 'resorte';
     this.params = this.apoyo.parametros || {};
@@ -184,6 +184,8 @@ export class VisorEscena3D {
     if (this.modelo === 'piston' && this.params.estados && this.params.procesos?.length) {
       this.miniCanvas = document.createElement('canvas');
       this.miniCanvas.className = 'v3d-mini2d';
+      this.miniCanvas.setAttribute('role', 'img');
+      this.miniCanvas.setAttribute('aria-label', 'Gráfica de presión y volumen sincronizada con el pistón');
       this.miniCanvas.width = 480;
       this.miniCanvas.height = 175;
       this.el.appendChild(this.miniCanvas);
@@ -214,7 +216,7 @@ export class VisorEscena3D {
 
     // Chips «Ver en 3D» conectados a incisos del problema
     const piden = Array.isArray(this.apoyo.piden) ? this.apoyo.piden : [];
-    if (piden.length) {
+    if (mostrarIncisos && piden.length) {
       const filaInc = document.createElement('div');
       filaInc.className = 'v3d-chips';
       filaInc.setAttribute('role', 'group');
@@ -441,6 +443,8 @@ export class VisorEscena3D {
     if (!this.miniCanvas || !this.params.estados || !this.params.procesos) return;
     const ctx = this.miniCanvas.getContext('2d');
     if (!ctx) return;
+    this.miniCanvas.dataset.volumen = String(e.v);
+    this.miniCanvas.dataset.presion = String(e.p);
     const W = this.miniCanvas.width;
     const H = this.miniCanvas.height;
     const pal = paleta();

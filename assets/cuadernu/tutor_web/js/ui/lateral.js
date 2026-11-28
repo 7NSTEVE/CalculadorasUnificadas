@@ -386,6 +386,8 @@ export class Lateral {
     cerrar.focus();
   }
 
+  cerrarVisualAmpliado() { this._dlgVisual?.close(); }
+
   /** `mostrar` = traer la pestaña del visual al frente. */
   cambiarVisual(cambio, mostrar = true) {
     if (!this.visual) return;

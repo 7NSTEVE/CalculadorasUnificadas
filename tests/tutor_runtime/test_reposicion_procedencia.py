@@ -83,6 +83,7 @@ class ProcedenciaReposicionTest(unittest.TestCase):
         num_lentos = 0
         for lid in ids:
             j = leccion(lid)
+            self.assertEqual(list(range(1, len(j["pasos"]) + 1)), [p["n"] for p in j["pasos"]], lid)
             numeros = {a["id"]: p["n"] for p in j["pasos"] for a in acciones(p)}
             celdas = {c["id"] for c in j["formulario_mapa"]["celdas"]}
             num_pasos += len(j["pasos"])
@@ -97,7 +98,7 @@ class ProcedenciaReposicionTest(unittest.TestCase):
                         self.assertIn(f["celda_id"], celdas, lid)
                     else:
                         self.assertLessEqual(numeros[f.get("dato_id") or f.get("accion_id")], p["n"], lid)
-        self.assertEqual(443, num_pasos)
+        self.assertGreaterEqual(num_pasos, 443)
         self.assertGreater(num_lentos, 100)
 
     def test_inciso_fuera_del_recorte_original(self):

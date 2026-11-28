@@ -38,11 +38,11 @@ export class ApoyoVisual {
     this.paso = info.pasos[0];
     this.tipo = 'paso';
     this.eleccion = 0;
-    this.original = original;
+    this.original = info.motor === 'canvas2d' ? info.parametros : original;
     this.grande = null;
     this.modo = 'escena';
     this.cambio = {};
-    this.escena = crearVisual3D(info);
+    this.escena = crearVisual3D(info, { mostrarIncisos: false });
     this._specInicial = JSON.stringify(original || null);
     this._clave3D = JSON.stringify([info.modelo, info.parametros]);
     this.grafica = null;
@@ -50,7 +50,8 @@ export class ApoyoVisual {
     this.el = document.createElement('section');
     this.el.className = 'apoyo-interactivo';
     this.el.dataset.apoyo = info.modelo;
-    this.el.dataset.motor3d = 'webgl2';
+    this.el.dataset.motor = info.motor;
+    if (this.escena) this.el.dataset.motor3d = info.motor;
     this.el.setAttribute('aria-label', info.titulo);
 
     this.lectura = document.createElement('div');
@@ -74,9 +75,11 @@ export class ApoyoVisual {
     this.texto = document.createElement('div');
     this.texto.className = 'apoyo-instruccion';
     this.texto.setAttribute('aria-live', 'polite');
+    this.consigna = document.createElement('p');
+    this.consigna.className = 'apoyo-consigna';
     this.verOriginal = boton('Ver enunciado', () => this._verEnunciado());
     this.irPaso = boton('Ir al paso', () => bus.emit('apoyo:paso', { id, n: this.elegida.paso }));
-    this.lectura.append(nav, this.opciones, this.texto, this.verOriginal, this.irPaso);
+    this.lectura.append(nav, this.opciones, this.texto, this.consigna, this.verOriginal, this.irPaso);
 
     this.tira = document.createElement('div');
     this.tira.className = 'apoyo-vistas';
@@ -128,6 +131,7 @@ export class ApoyoVisual {
 
   _mostrar() {
     for (const [clave, b] of this.secciones) b.setAttribute('aria-pressed', String(clave === this.tipo));
+    this.secciones.get('datos').hidden = !this.info.datos?.length;
     let lista = [];
     if (this.tipo === 'datos') lista = this.info.datos || [];
     else if (this.tipo === 'piden') lista = this.info.piden || [];
@@ -145,6 +149,8 @@ export class ApoyoVisual {
     this.irPaso.hidden = this.tipo !== 'piden' || !actual?.paso;
     this.verOriginal.hidden = this.tipo === 'paso';
     this.verOriginal.textContent = this.tipo === 'datos' && actual ? 'Señalar en el enunciado' : 'Ver enunciado';
+    this.consigna.hidden = this.tipo !== 'piden' || !actual?.instruccion;
+    this.consigna.textContent = actual?.instruccion || '';
     if (this.tipo === 'paso') {
       texto(this.texto, `${this.paso.titulo}. ${this.info.tarea}`);
     } else {
@@ -170,7 +176,14 @@ export class ApoyoVisual {
     this._mostrar();
   }
 
+  verPasoActual() {
+    this.tipo = 'paso';
+    this.eleccion = 0;
+    this._mostrar();
+  }
+
   ponerGrafica(spec) {
+    if (this.info.motor === 'canvas2d') return;
     this.grafica?.destruir();
     this.grafica = null;
     this.original = spec;
@@ -202,7 +215,7 @@ export class ApoyoVisual {
     }
     const clave = JSON.stringify([apoyo.modelo, apoyo.parametros]);
     if (clave === this._clave3D) return;
-    const nueva = crearVisual3D(apoyo);
+    const nueva = crearVisual3D(apoyo, { mostrarIncisos: false });
     if (!nueva) return;
     this._clave3D = clave;
     const eraActiva = this.activa === this.escena;

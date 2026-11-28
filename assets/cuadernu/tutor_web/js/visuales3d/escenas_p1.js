@@ -270,14 +270,19 @@ export function construirCuerda3D(motor, p, t, foco, extra = {}) {
   const tags = [];
   const tipo = p.onda || 'estacionaria';
   const n = Math.max(1, Math.round(extra.armonico ?? p.armonico ?? 2));
-  const Lvis = 4.6;
-  const x0 = -Lvis / 2;
+  const v1 = 2 * p.largo * p.frecuencia;
+  const v2 = p.frecuencia_traste ? v1 * Math.sqrt(1 + p.aumento_tension / 100) : 0;
+  const f1Traste = p.frecuencia_traste / p.armonico;
+  const largoTraste = v2 ? v2 / (2 * f1Traste) : 0;
+  const x1 = 2.3;
+  const Lvis = largoTraste ? 4.6 * largoTraste / p.largo : 4.6;
+  const x0 = x1 - Lvis;
 
   g.add(crearPisoSutil(-1.45));
 
   const dibujarCuerda = (fn, yOff, col, nombre, conNodos = false) => {
     // Soportes en los extremos
-    for (const sx of [x0, -x0]) {
+    for (const sx of [x0, x1]) {
       const poste = new THREE.Mesh(
         new THREE.CylinderGeometry(0.06, 0.08, 0.72, 12),
         crearMaterial('tinta3', { opacidad: 0.85 }),
@@ -285,7 +290,7 @@ export function construirCuerda3D(motor, p, t, foco, extra = {}) {
       poste.position.set(sx, yOff, 0);
       g.add(poste);
     }
-    g.add(crearLinea3D([[x0, yOff, 0], [-x0, yOff, 0]], 'gris', { punteada: true, opacidad: 0.55 }));
+    g.add(crearLinea3D([[x0, yOff, 0], [x1, yOff, 0]], 'gris', { punteada: true, opacidad: 0.55 }));
 
     const pts = Array.from({ length: 72 }, (_, i) => {
       const u = i / 71;
@@ -325,13 +330,18 @@ export function construirCuerda3D(motor, p, t, foco, extra = {}) {
         { id: 'anti0', pos: [ax, yOff + 0.92, 0], texto: 'Antinodo', activo: foco === 'nodos', color: 'verde' },
       );
       if (p.traste) {
+        const xTraste = largoTraste ? x0 : x0 + 0.72;
+        if (largoTraste) {
+          g.add(crearLinea3D([[-2.3, yOff, 0], [x0, yOff, 0]], 'gris', { punteada: true }));
+          tags.push({ id: 'tramo_inactivo', pos: [(-2.3 + x0) / 2, yOff + 0.46, 0], texto: 'Tramo que ya no vibra' });
+        }
         const traste = new THREE.Mesh(
           new THREE.BoxGeometry(0.08, 0.55, 0.45),
           crearMaterial('naranja'),
         );
-        traste.position.set(x0 + 0.72, yOff - 0.12, 0);
+        traste.position.set(xTraste, yOff - 0.12, 0);
         g.add(traste);
-        tags.push({ id: 'traste', pos: [x0 + 0.72, yOff - 0.58, 0], texto: 'Traste', activo: foco === 'extremos', color: 'naranja' });
+        tags.push({ id: 'traste', pos: [xTraste, yOff - 0.58, 0], texto: 'Traste', activo: foco === 'extremos', color: 'naranja' });
       }
     }
   };
@@ -382,11 +392,14 @@ export function construirCuerda3D(motor, p, t, foco, extra = {}) {
     g.add(crearLinea3D(ptsDer, 'naranja', { opacidad: 0.75 }), crearLinea3D(ptsIzq, 'turquesa', { opacidad: 0.75 }));
   }
 
-  return {
-    tags,
-    medida: `Armónico n = ${n} (${n} ${n === 1 ? 'vientre' : 'vientres'} · ${n + 1} nodos)`
-      + (p.nodos_distancia ? ` · Δx = ${num(p.nodos_distancia, 3)} m` : ''),
-  };
+  let medidas = `Armónico n = ${n} (${n} ${n === 1 ? 'vientre' : 'vientres'} · ${n + 1} nodos)`;
+  if (p.nodos_distancia) medidas += ` · Δx = ${num(p.nodos_distancia, 3)} m`;
+  if (largoTraste) medidas += ` · L₁ = ${num(p.largo, 3)} m · L₂ = ${num(largoTraste, 3)} m · fₙ = ${num(n * f1Traste, 4)} Hz`;
+  if (p.masa && p.tension && p.largo) {
+    const f1 = Math.sqrt(p.tension / (p.masa / p.largo)) / (2 * p.largo);
+    medidas += ` · fₙ = ${num(n * f1, 3)} Hz · L = ${num(p.largo, 4)} m`;
+  }
+  return { tags, medida: medidas };
 }
 
 /** 4. Frentes de onda sonora esférica 3D (ley del inverso del cuadrado). */

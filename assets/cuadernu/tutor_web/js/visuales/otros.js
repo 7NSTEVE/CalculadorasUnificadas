@@ -324,14 +324,16 @@ export class VisualFuncion extends Visual {
       const dx = (this.b - this.a) / this.n;
       let suma = 0;
       for (let i = 0; i < this.n; i += 1) {
-        const x = this.a + i * dx; const y = this.f(x + dx / 2); suma += y * dx;
+        const x = this.a + i * dx;
+        const y = this.f(s.regla === 'izquierda' ? x : x + dx / 2);
+        suma += y * dx;
         this.caja(e.X(x), e.Y(Math.max(0, y)), e.X(x + dx) - e.X(x), Math.abs(e.Y(0) - e.Y(y)), { r: 0, relleno: alfa('azul', 0.2), borde: 'azul', grosor: 1 });
       }
       this.texto(`suma ≈ ${num(suma, 4)} ${s.unit || ''}`, 520, 40, { tam: 18, alin: 'right', color: 'azul', negrita: true });
       if (s.exact_value !== undefined) this.texto(`exacto = ${num(Number(s.exact_value), 4)} ${s.unit || ''}`, 520, 64, { tam: 16, alin: 'right', color: 'verde' });
     } else if (s.shade !== false && (s.shade_from != null || s.area)) e.area(this.f, sa, sb, { relleno: alfa('azul', 0.18), base: 0 });
     e.dibujar({ tam: 17 });
-    e.curva(this.f, this.a, this.b, { color: 'azul', hasta: suave(this.fase(1.6)) });
+    e.curva(this.f, this.a, this.b, { color: 'azul', hasta: this.pausado ? 1 : suave(this.fase(1.6)) });
     for (let i = 0; i <= 4; i += 1) { const x = this.a + ((this.b - this.a) * i) / 4; this.texto(num(x, 3), e.X(x), e.y + e.h + 18, { tam: 14, alin: 'center', color: 'tinta3' }); const y = e.y0 + ((e.y1 - e.y0) * i) / 4; this.texto(num(y, 3), e.x - 6, e.Y(y) + 4, { tam: 13, alin: 'right', color: 'tinta3' }); }
     if (this.x !== null) { const y = this.f(this.x); this.linea(e.X(this.x), e.Y(0), e.X(this.x), e.Y(y), { color: 'naranja', guion: [5, 4] }); this.circulo(e.X(this.x), e.Y(y), 7, { relleno: 'amarillo', borde: 'tinta' }); }
     if (s.title) this.texto(s.title, 66, 26, { tam: 18, negrita: true });

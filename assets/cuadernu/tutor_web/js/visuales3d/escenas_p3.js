@@ -464,6 +464,12 @@ export function construirPiston3D(motor, p, t, foco) {
   // Gas isocórico o libre
   const fracV = p.modo === 'isocorico' ? 0.55 : 0.28 + 0.65 * t;
   armarCilindro(0, fracV, t, p.modo === 'isocorico' ? 'Volumen constante (W = 0)' : 'Gas ideal en pistón', 'pV = nRT', t > 0.5 ? 'rojo' : 'azul');
+  if (p.modo === 'isocorico' && p.razon_presion) {
+    const razon = 1 + t * (p.razon_presion - 1);
+    const kelvin = (p.temperatura_c + 273.15) * razon;
+    return { tags, medida: `Volumen fijo · p/p₁ = ${num(razon, 3)} · T = ${num(kelvin, 4)} K = ${num(kelvin - 273.15, 4)} °C`,
+      anclas: ANCLAS_PISTON };
+  }
   return {
     tags,
     medida: 'Al aumentar T, las moléculas chocan más rápido y sube la presión o se expande el pistón.',

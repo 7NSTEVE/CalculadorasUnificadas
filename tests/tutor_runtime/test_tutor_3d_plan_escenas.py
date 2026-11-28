@@ -44,6 +44,7 @@ DERIVADOS = {
     ("T-INT1", "H"): "la pared de T-INT0 (4,00 m de agua), que T-INT1 integra al final",
     ("T-INT1", "ancho"): "la pared de T-INT0 (2,00 m de ancho)",
     ("Q051", "A"): "A = 4,00 m × 3,00 m",
+    ("O26-4", "razon_presion"): "El enunciado duplica la presión: p_final/p_inicial = 2",
 }
 
 # Respuesta oficial de cada lección con integral en el 3D (valor y unidad que escribe la escena).
@@ -84,18 +85,23 @@ def _hojas(obj, clave=""):
 
 
 class TestEscenas3DDelPlan(unittest.TestCase):
-    def test_cada_leccion_del_plan_tiene_escena_o_excepcion(self) -> None:
-        faltan = []
-        for lid in reposicion.ids_del_calendario():
+    def test_cada_leccion_del_plan_tiene_un_apoyo_interactivo(self) -> None:
+        ids = set(reposicion.ids_del_calendario())
+        self.assertEqual(len(ids), 76)
+        for lid in ids:
             j = registro.obtener(lid).a_json()
             procedencia.completar(j)
             apoyo = ar.apoyo_leccion(j)
-            if apoyo is None:
-                if not ar.SIN_ESCENA_3D.get(lid, "").strip():
-                    faltan.append(lid)
-                continue
-            self.assertIn(apoyo["modelo"], ar._ESCENAS, lid)
-        self.assertEqual(faltan, [], f"Lecciones del plan sin escena 3D ni excepción escrita: {faltan}")
+            self.assertIsNotNone(apoyo, lid)
+            if lid in ar.SIN_ESCENA_3D:
+                self.assertEqual(apoyo["motor"], "canvas2d", lid)
+                self.assertEqual(apoyo["parametros"]["tipo"], "funcion", lid)
+            else:
+                self.assertIn(apoyo["modelo"], ar._ESCENAS, lid)
+                self.assertEqual(apoyo["motor"], "webgl2", lid)
+            pasos = {p["n"] for p in j["pasos"]}
+            self.assertTrue(apoyo["piden"], lid)
+            self.assertTrue(all(p["paso"] in pasos and p["instruccion"] for p in apoyo["piden"]), lid)
         for lid, razon in ar.SIN_ESCENA_3D.items():
             self.assertGreater(len(razon), 20, f"{lid}: la excepción necesita una razón escrita")
 

@@ -83,7 +83,8 @@ class TestTeoriaDesdeCeroY3D(unittest.TestCase):
             lec = registro.obtener(lid).a_json()
             ap = apoyos_reposicion.apoyo_leccion(lec)
             if lid in apoyos_reposicion.SIN_ESCENA_3D:
-                self.assertIsNone(ap, lid)
+                self.assertEqual(ap["motor"], "canvas2d", lid)
+                self.assertEqual(len(ap["pasos"]), len(lec["pasos"]), lid)
                 continue
             self.assertIsNotNone(ap, f"{lid} sin apoyo 3D")
             self.assertEqual(ap["motor"], "webgl2", lid)

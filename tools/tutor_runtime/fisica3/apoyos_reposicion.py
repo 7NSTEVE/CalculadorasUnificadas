@@ -116,13 +116,14 @@ _PARAMETROS: Dict[str, Dict[str, Any]] = {
     "P1O26-3": {"comparar": "centro_cuarto"},
     "P1O26-6": {"armonico": 2},
     "P1E26-9": {"armonico": 4, "nodos_distancia": 0.24, "amplitud": 0.015},
-    "P1O26-9": {"largo": 0.9, "frecuencia": 180, "armonico": 3, "traste": True},
+    "P1O26-9": {"largo": 0.9, "frecuencia": 180, "aumento_tension": 4, "frecuencia_traste": 842.4,
+                "armonico": 3, "traste": True},
     "P1E26-2": {"onda": "viajera", "amplitud": 0.025, "k": 4, "omega": 50},
     "P1E26-5": {"onda": "pulsos"},
     "P1E26-3": {"onda": "comparacion", "frecuencias": [2, 1], "amplitudes": [0.5, 1]},
     "P1O26-4": {"onda": "comparacion"},
     "P1E26-7": {"onda": "comparacion", "tensiones": [1, 4], "densidades": [1, 2]},
-    "RP-26I-1": {"armonico": 1, "largo": 1.056},
+    "RP-26I-1": {"armonico": 1, "largo": 1.056, "masa": 0.0337, "tension": 280},
     # y = 8,50 mm·sen(10πx)·sen(240πt) en 50 cm: λ = 0,20 m, así que hay 5 vientres.
     "RP-23II-1": {"armonico": 5, "amplitud": 0.0085, "largo": 0.50},
     "RP-24I-1": {"armonico": 1, "traste": True},
@@ -131,12 +132,12 @@ _PARAMETROS: Dict[str, Dict[str, Any]] = {
     "P2O26-2": {"hundido": [0.60, 0.75], "nombres": ["Agua", "Aceite"]},
     "P2E26-1": {"modo": "cable", "forma": "esfera"},
     "P2O26-6": {"modo": "terminal", "forma": "esfera"},
-    "P2O26-7": {"modo": "compresion", "profundidad": 2000},
+    "P2O26-7": {"modo": "compresion", "profundidad": 2000, "volumen": 1.5, "modulo_mpa": 5460, "densidad": 1025},
     "P2O26-4": {"diametros": [0.06, 0.03], "rapidez": 2, "modo": "venturi"},
     "RP-24II-2": {"diametros": [0.04, 0.02], "modo": "venturi", "caudal": 0.0008},
     "P2E26-5": {"modo": "venturi"},
     "P2E26-4": {"modo": "viscoso", "igual": True},
-    "P2E26-6": {"modo": "pitot", "presiones": [100000, 100600]},
+    "P2E26-6": {"modo": "pitot", "presiones": [100000, 100600], "densidad": 1.2, "igual": True},
     "P2E26-7": {"modo": "vertical"},
     "SUF26-4": {"modo": "descenso", "desnivel": 2.50, "diametros": [0.04], "rapidez": 2.52},
     "P2E26-9": {"modo": "perfil", "diametros": [0.004, 0.004], "caudal": 1.50e-5},
@@ -170,7 +171,7 @@ _PARAMETROS: Dict[str, Dict[str, Any]] = {
     # Lámina de 4,00 m² con k(y) = 200 + 1000y.
     "Q050": {"geo": "pared", "A": 4.00, "k0": 200, "k1": 1000},
     "T-INT2": {"geo": "pared", "L": 0.02, "T1": 300, "T2": 100, "A": 4.00, "k0": 200, "k1": 1000, "eje": "y"},
-    "O26-4": {"modo": "isocorico"},
+    "O26-4": {"modo": "isocorico", "temperatura_c": 25, "razon_presion": 2},
     "O26-6": {"modo": "modos"},
     "O26-7": {"modo": "otto"},
     "P2E26-2": {"modo": "pelicula"},
@@ -185,6 +186,43 @@ _PARAMETROS: Dict[str, Dict[str, Any]] = {
     "T-FLOT": {"hundido": [0.60, 0.75], "nombres": ["Agua", "Aceite"], "ejemplo": True},
     "T-BERN": {"diametros": [0.06, 0.03], "modo": "venturi", "ejemplo": True},
     "T-VISC": {"modo": "perfil", "diametros": [0.01, 0.01], "ejemplo": True},
+    # Escenas 3D exactas para problemas clave de Olas 1–5 (solo números literales del enunciado)
+    "F1-14": {"armonico": 3, "largo": 0.894},
+    "F1-17": {"armonico": 4},
+    "F1-20": {"armonico": 5, "largo": 1.50},
+    "F1-28": {"armonico": 5, "largo": 1.00},
+    "F1-29": {"armonico": 2, "largo": 2.00},
+    "F1-30": {"armonico": 2, "amplitud": 0.10},
+    "F2-2": {"forma": "ventana", "ancho": 2.00, "y_inf": 0.0, "y_sup": 1.00,
+             "capas": [{"n": "fluido B", "rho": 500, "e": 0.75}, {"n": "fluido A", "rho": 1000, "e": 0.75}]},
+    "F2-3": {"forma": "rectangulo", "ancho": 6.0,
+             "capas": [{"n": "agua", "rho": 1000, "e": 4.0}, {"n": "aceite denso", "rho": 3000, "e": 6.0}]},
+    "F2-4": {"forma": "mixta"},
+    "F2-5": {"forma": "trapecio", "H": 3.0},
+    "F2-6": {"forma": "trapecio"},
+    "F2-7": {"forma": "rectangulo", "ancho": 4.0},
+    "F2-8": {"forma": "semicirculo", "R": 1.00},
+    "F2-9": {"forma": "ventana", "ancho": 1.20, "y_inf": 0.0, "y_sup": 0.80},
+    "F2-15": {"diametros": [0.30, 0.15], "modo": "venturi"},
+    "F2-17": {"modo": "tanque"},
+    "F2-22": {"forma": "ventana", "ancho": 2.00},
+    "F2-23": {"forma": "trapecio", "H": 4.0},
+    "F2-24": {"forma": "semicirculo", "R": 0.50},
+    "F2-25": {"forma": "trapecio"},
+    "P1O18I-13": {"armonico": 4},
+    "P1O18I-16": {"masa": 0.18, "amplitud": 0.045, "x0": 0.025, "sentido": -1},
+    "P1O18I-17": {"armonico": 3, "largo": 2.00},
+    "P2O18I-15": {"modo": "descenso", "desnivel": 20.0},
+    "P2O18I-16": {"nombres": ["Mercurio", "Agua"]},
+    "P2O18I-17": {"forma": "trapecio"},
+    "P1O19I-11": {"armonico": 4, "largo": 2.00},
+    "P1O19I-12": {"forma": "ventana", "ancho": 0.60, "y_inf": 0.40,
+                  "capas": [{"n": "agua dulce", "rho": 1000, "e": 2.00}, {"n": "fluido 2", "rho": 1030, "e": 1.20}]},
+    "P1O19I-13": {"largo": 0.524, "centro": 0.496, "comparar": "fisico"},
+    "P2O19I-12": {"modo": "descenso", "desnivel": 11.50},
+    "P1O17II-5": {"comparar": "fisico"},
+    "P2O17II-7": {"hundido": [0.30, 0.40], "nombres": ["Agua", "Aceite"]},
+    "P2O17II-8": {"forma": "trapecio"},
 }
 
 # Lecciones sin escena 3D, a propósito: son de matemática pura y su dibujo 2D (la función y el
@@ -192,6 +230,40 @@ _PARAMETROS: Dict[str, Dict[str, Any]] = {
 SIN_ESCENA_3D: Dict[str, str] = {
     "T-MAT1": "Cálculo desde cero: pendiente e integral como área; queda el dibujo 2D de la función.",
     "T-MAT2": "Tabla de las cinco integrales con ejemplos numéricos; queda el dibujo 2D de la función.",
+    "O26-1": "La conversión de intervalos se entiende al comparar dos escalas de temperatura en una recta.",
+    "O26-2": "La eficiencia dada fija la pendiente de la recta de trabajo contra calor entrante.",
+}
+
+_GUIA_2D = {
+    "T-MAT1": (5, "Área bajo la curva", "Variá la cantidad de rectángulos entre 0 y 3 y compará su suma con el área.", None),
+    "T-MAT2": (3, "Área bajo la curva", "Mové el punto por la curva y ubicá los extremos 2 y 6 del área sombreada.", None),
+    "O26-1": (3, "Intervalos de temperatura", "Mové el punto y compará cuánto aumentan las dos escalas para el mismo intervalo.",
+              {"expr": "1.8*x", "x_min": 0, "x_max": 5, "x_label": "ΔT (K)", "y_label": "ΔT (°F)"}),
+    "O26-2": (3, "Calor entrante y trabajo", "Variá el calor entrante. Compará el trabajo producido cuando la eficiencia es del 20 %.",
+              {"expr": "0.20*x", "x_min": 0, "x_max": 100, "x_label": "Qₕ (J)", "y_label": "W (J)",
+               "title": "Ejemplo con distintas entradas de calor"}),
+}
+
+_INCISOS_GUIA = {
+    "P1O26-8": {"a": (3, "energia", "Ubicá el cruce de energía cinética y potencial y la posición de los extremos."),
+                "b": (6, "equilibrio", "Seguí el ángulo inicial y el sentido en que se mueve el bloque."),
+                "c": (9, "equilibrio", "Mové la fase y compará hacia dónde apuntan la velocidad y la aceleración."),
+                "d": (10, "equilibrio", "Ubicá posición, velocidad y aceleración en el instante pedido.")},
+    "P2O26-8": {"a": (4, "agua", "Ubicá las dos interfaces. Restá las alturas en el orden en que recorrés cada líquido."),
+                "b": (6, "aceite", "Ubicá la interfaz glicerina–X y la superficie abierta del líquido X."),
+                "c": (8, "B", "Ubicá B en el mercurio y distinguí manométrica de absoluta."),
+                "d": (9, "C", "Ubicá C en la glicerina y compará su altura con la interfaz más cercana.")},
+    "Q108": {"a": (4, "volumen", "Recorré A, B y C y mirá el signo del cambio de volumen en cada tramo."),
+             "b": (12, "energia", "Recorré los tramos y distinguí dónde el gas recibe calor."),
+             "c": (13, "energia", "Compará el trabajo neto con el calor entrante del ciclo.")},
+    "O26-8": {"problema": (4, "corte", "Mové el corte. Compará el tamaño del disco en el centro y cerca de las caras.")},
+    "Q110": {"a": (3, "presion", "Ubicá los tres estados y cómo se conectan en el diagrama."),
+             "b": (3, "presion", "Leé los estados con sus unidades de presión y volumen."),
+             "c": (4, "volumen", "Seguí cada tramo y compará expansión, compresión y volumen fijo.")},
+    "Q109": {"a": (4, "presion", "Ubicá el tramo de volumen fijo, la compresión y la expansión."),
+             "c": (10, "volumen", "Compará el cambio de volumen en cada tramo antes de calcular trabajo.")},
+    "Q106": {"c": (17, "energia", "Identificá qué tramos entregan calor al entorno.")},
+    "RP-26I-8": {"c": (5, "presion", "Ubicá el orificio y la superficie para restar sus alturas.")},
 }
 
 # Sin \s* al final: en el texto plano las fórmulas son espacios y el inciso se las comía
@@ -282,7 +354,7 @@ def _pide(lec: Dict[str, Any], modelo: str, pasos: List[Dict[str, Any]]) -> List
         texto = re.split(r"\s*\[Inciso > 20\.5 omitido", texto)[0].strip()
         if not texto or clave == str(lec.get("recorte_omite_desde", "")).lower():
             continue
-        paso = next((p for p in pasos if re.match(rf"\(?{clave}\)", p["titulo"], re.I)), pasos[0])
+        paso = next((p for p in pasos if re.match(rf"^(?:inciso\s+)?\(?{clave}(?:\d+)?\)", p["titulo"], re.I)), pasos[0])
         out.append({
             "id": clave,
             "titulo": f"Inciso {clave.upper()}",
@@ -301,28 +373,31 @@ def _pide(lec: Dict[str, Any], modelo: str, pasos: List[Dict[str, Any]]) -> List
             "foco": p["foco"],
         } for p in pasos[:5]]
     pregunta = re.findall(r"¿[^?]+\?", txt)
+    paso = next((p for p in pasos if not p["titulo"].casefold().startswith(("datos:", "qué nos dan"))), pasos[0])
     return [{
         "id": "problema",
         "titulo": "Qué piden",
         "texto": pregunta[-1] if pregunta else lec.get("titulo", ""),
-        "paso": pasos[0]["n"],
-        "foco": _foco(modelo, str(lec.get("titulo") or "")),
+        "paso": paso["n"],
+        "foco": _foco(modelo, str(lec.get("titulo") or "")) or paso["foco"],
     }]
 
 
 def apoyo_leccion(lec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Construye la especificación 3D interactiva para cualquier lección del banco FI2103."""
+    """Relaciona la figura interactiva con lo que se observa y el paso de la lección."""
     if not lec or not lec.get("pasos"):
         return None
     lid = str(lec.get("id") or "")
-    if lid in SIN_ESCENA_3D:
-        return None
     v = lec.get("visual") if isinstance(lec.get("visual"), dict) else {}
-    modelo = _inferir_modelo(lec)
-    if modelo not in _ESCENAS:
-        modelo = "piston"
-
-    titulo, tarea = _ESCENAS[modelo]
+    guia_2d = _GUIA_2D.get(lid)
+    modelo = "funcion" if guia_2d else _inferir_modelo(lec)
+    if guia_2d:
+        _, titulo, tarea, curva = guia_2d
+        v = {**(curva or v), "tipo": "funcion"}
+        if lid == "T-MAT1":
+            v["regla"] = "izquierda"
+    else:
+        titulo, tarea = _ESCENAS[modelo]
     pasos = [{"n": p["n"], "titulo": p["titulo"], "foco": _foco(modelo, p["titulo"])} for p in lec["pasos"]]
     # R7: cada dato lleva su símbolo y valor tal como lo explica el paso «Datos» (n = 1 mol, V_C = …),
     # para marcarlo en la escena 3D; sin explicación escrita queda la frase del enunciado.
@@ -341,7 +416,10 @@ def apoyo_leccion(lec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 if texto and texto not in vistas:
                     vistas.add(texto)
                     tex = tex_de.get(_normaliza(a.get("frase") or "")) or tex_de.get(_normaliza(texto))
-                    datos.append({"id": a.get("id", ""), "texto": texto, "tex": tex or "", "foco": _foco(modelo, texto)})
+                    frase = " ".join(texto.split())
+                    titulo_dato = frase if len(frase) <= 66 else frase[:63].rsplit(" ", 1)[0] + "…"
+                    datos.append({"id": a.get("id", ""), "titulo": titulo_dato, "texto": texto,
+                                  "tex": tex or "", "foco": _foco(modelo, texto)})
     # Una frase sin explicación que ya está dentro de otra explicada («tres veces» dentro de
     # «tres veces mayor», o «0,150 kg» dentro de m_h = 0,150 kg) repetiría el mismo dato en la escena.
     def _tex_plano(tex: str) -> str:
@@ -352,17 +430,35 @@ def apoyo_leccion(lec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     datos = [d for d in datos if d["tex"] or not any(_normaliza(d["texto"]) in c for c in con_tex)]
 
     params: Dict[str, Any] = {**v, **_PARAMETROS.get(lid, {})}
-    if modelo == "manometro":
+    if modelo == "tuberia" and not params.get("diametros") and params.get("modo") not in ("pitot", "tanque"):
+        params["ejemplo"] = True
+    if lid == "P2O26-8":
         focos = {1: "A", 4: "agua", 5: "mercurio", 6: "aceite", 7: "aceite", 8: "B", 9: "C"}
         nombres = {fid: t for fid, t, _ in _FOCOS[modelo]}
         for p in pasos:
             if p["n"] in focos:
                 f = focos[p["n"]]
                 p["foco"] = {"id": f, "texto": nombres[f]}
+    if lid in ("O26-6", "O26-7"):
+        # Los puntos del control representan condiciones de ejemplo para las comparaciones conceptuales.
+        params["ejemplo"] = True
+    piden = _pide(lec, modelo, pasos)
+    if guia_2d:
+        piden = [{"id": "problema", "titulo": "Qué mirar", "texto": lec["enunciado"], "paso": guia_2d[0], "instruccion": tarea}]
+    for inciso in piden:
+        guia = _INCISOS_GUIA.get(lid, {}).get(inciso["id"])
+        if guia:
+            n, f, nota = guia
+            inciso.update(paso=n, foco={"id": f, "texto": nota}, instruccion=nota)
+        else:
+            if not inciso.get("foco") and _FOCOS.get(modelo):
+                f, etiqueta, _ = _FOCOS[modelo][0]
+                inciso["foco"] = {"id": f, "texto": etiqueta}
+            inciso.setdefault("instruccion", tarea)
 
     return {
         "modelo": modelo,
-        "motor": "webgl2",
+        "motor": "canvas2d" if guia_2d else "webgl2",
         "titulo": titulo,
         "tarea": tarea,
         # Si la lección cambia de dibujo a mitad (T-PLANTEO: pared → esfera → tubo), la escena 3D
@@ -372,6 +468,6 @@ def apoyo_leccion(lec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "camara_inicial": _CAMARA_INICIAL.get(modelo, "perspectiva"),
         "parametros": params,
         "datos": datos,
-        "piden": _pide(lec, modelo, pasos),
+        "piden": piden,
         "pasos": pasos,
     }

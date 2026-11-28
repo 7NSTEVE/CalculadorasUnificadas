@@ -223,11 +223,13 @@ export function construirFlotacion3D(motor, p, t, foco) {
   const esfera = p.forma === 'esfera';
   const m = t >= 0.5 ? 1 : 0;
   const frac = p.hundido ? (p.hundido[m] ?? 0.5) : 1.0;
+  const profundidad = (p.profundidad || 0) * t;
+  const cambioVol = p.modulo_mpa ? -(p.volumen * p.densidad * 9.8 * profundidad) / (p.modulo_mpa * 1e6) : 0;
 
   g.add(crearPisoSutil(-1.68));
 
   const nivelY = p.hundido ? 0.15 : 0.95;
-  const liqColor = m === 1 ? 'amarillo' : 'azul';
+  const liqColor = p.hundido && m === 1 ? 'amarillo' : 'azul';
   const tanque = new THREE.Mesh(
     new THREE.BoxGeometry(3.4, 2.7, 2.1),
     crearMaterial('borde', { opacidad: 0.14, dobleCara: true, corte }),
@@ -248,6 +250,8 @@ export function construirFlotacion3D(motor, p, t, foco) {
       : nivelY + 0.62 - 1.24 * frac;
   } else if (p.modo === 'terminal') {
     yObj = 0.55 - t * 1.45;
+  } else if (p.modulo_mpa) {
+    yObj = 0.32 - t * 1.1;
   }
 
   const cuerpo = new THREE.Mesh(
@@ -255,10 +259,11 @@ export function construirFlotacion3D(motor, p, t, foco) {
     crearMaterial('naranja', { opacidad: 0.92, rugosidad: 0.4 }),
   );
   cuerpo.position.set(0, yObj, 0);
+  if (p.modulo_mpa) cuerpo.scale.setScalar(Math.cbrt(1 + cambioVol / p.volumen));
   cuerpo.userData.info = {
-    titulo: esfera ? 'Esfera sumergida' : 'Bloque flotante',
+    titulo: esfera ? 'Esfera sumergida' : p.modulo_mpa ? 'Volumen bajo presión' : 'Bloque flotante',
     detalle: p.hundido ? `Volumen sumergido: ${num(frac * 100, 2)} %. Flotando: Empuje = Peso.` : 'Sumergido en el fluido.',
-    formula: 'F_B = ρ_líq g V_sum',
+    formula: p.modulo_mpa ? 'ΔV / V₀ = −ρgh / B' : 'F_B = ρ_líq g V_sum',
   };
   g.add(cuerpo);
 
@@ -289,8 +294,8 @@ export function construirFlotacion3D(motor, p, t, foco) {
     tags,
     medida: p.hundido
       ? `${p.nombres ? p.nombres[m] : 'Fluido'} · ${num(frac * 100, 2)} % del volumen sumergido`
-      : p.profundidad
-        ? `Profundidad h = ${num(p.profundidad, 3)} m · Compresión por presión hidrostática`
+      : p.modulo_mpa
+        ? `h = ${num(profundidad, 4)} m · V₀ = ${num(p.volumen, 2)} L · ΔV = ${num(1000 * cambioVol, 3)} mL`
         : 'Equilibrio vertical: suma de fuerzas igual a cero.',
   };
 }
@@ -301,7 +306,8 @@ export function construirTuberia3D(motor, p, t, foco) {
   const tags = [];
   const corte = motor.planosCorte();
   const modo = p.modo || 'venturi';
-  const [d1 = 0.06, d2 = p.igual ? d1 : d1 * 0.52] = p.diametros || [];
+  const [d1 = modo === 'vertical' ? 0.03 : 0.06,
+    d2 = modo === 'vertical' ? 0.06 : p.igual ? d1 : d1 * 0.52] = p.diametros || [];
   const esc = 0.68 / Math.max(d1, d2);
   const r1 = Math.max(0.18, d1 * esc);
   const r2 = Math.max(0.14, d2 * esc);
@@ -403,10 +409,11 @@ export function construirTuberia3D(motor, p, t, foco) {
     tramo([0.55, y2, 0], [2.4, y2, 0], r2, r2);
   }
 
-  // Partículas animadas acelerando en la sección angosta (A₁v₁ = A₂v₂)
+  // Dos longitudes iguales tardan tiempos proporcionales al área de cada sección.
+  const tiempo1 = d1 ** 2 / (d1 ** 2 + d2 ** 2);
   for (let i = 0; i < 6; i += 1) {
-    const u = (t + i / 6) % 1;
-    // En la sección angosta avanza más rápido
+    const reloj = (t + i / 6) % 1;
+    const u = reloj <= tiempo1 ? reloj / (2 * tiempo1) : 0.5 + (reloj - tiempo1) / (2 * (1 - tiempo1));
     const xP = -2.3 + u * 4.6;
     const yP = xP < -0.65 ? y1 : xP > 0.55 ? y2 : y1 + ((xP + 0.65) / 1.2) * (y2 - y1);
     const part = new THREE.Mesh(
@@ -415,6 +422,21 @@ export function construirTuberia3D(motor, p, t, foco) {
     );
     part.position.set(modo === 'vertical' ? 0 : xP, modo === 'vertical' ? 1.65 - u * 3.1 : yP, (i % 2 ? 0.1 : -0.1));
     g.add(part);
+  }
+
+  if (modo === 'pitot' && p.presiones && p.densidad) {
+    const [estatica, remanso] = p.presiones;
+    const rapidez = Math.sqrt(2 * (remanso - estatica) / p.densidad);
+    tramo([-0.85, 0, 0], [0.15, 0, 0], 0.08, 0.08, 'naranja', 0.95);
+    tramo([0.15, 0, 0], [0.15, 1.45, 0], 0.08, 0.08, 'naranja', 0.95);
+    tramo([1.16, r2, 0], [1.16, 1.45, 0], 0.07, 0.07, 'morado', 0.9);
+    g.add(crearFlecha3D([-2.15, 0.23, 0.12], [-1.02, 0.23, 0.12], 'verde'));
+    tags.push(
+      { id: 'remanso', pos: [-0.85, 0.48, 0], texto: `Remanso · ${num(remanso / 1000, 4)} kPa`, color: 'naranja', activo: true },
+      { id: 'estatica', pos: [1.36, 1.6, 0], texto: `Estática · ${num(estatica / 1000, 4)} kPa`, color: 'morado', activo: true },
+    );
+    return { tags, medida: `Δp = ${num(remanso - estatica, 3)} Pa · v = √(2Δp/ρ) = ${num(rapidez, 3)} m/s`,
+      anclas: { presion: [0.15, 0.9, 0], entrada: [-0.85, 0.35, 0], _: [0.15, 0.9, 0] } };
   }
 
   // Tubos piezométricos en Venturi o viscoso
@@ -441,8 +463,8 @@ export function construirTuberia3D(motor, p, t, foco) {
   }
 
   tags.push(
-    { id: 'sec1', pos: [modo === 'vertical' ? -1.1 : -1.55, modo === 'vertical' ? 1.1 : y1 - 0.92, 0], texto: 'Sección 1 (A₁, v₁)', activo: foco === 'entrada' },
-    { id: 'sec2', pos: [modo === 'vertical' ? 1.1 : 1.55, modo === 'vertical' ? -1.0 : y2 - 0.85, 0], texto: 'Sección 2 (A₂, v₂)', activo: foco === 'salida' },
+    { id: 'sec1', pos: [modo === 'vertical' ? -1.1 : -1.55, modo === 'vertical' ? 1.1 : y1 - 0.92, 0], texto: modo === 'vertical' ? 'A · arriba y angosta' : 'Sección 1 (A₁, v₁)', activo: foco === 'entrada' },
+    { id: 'sec2', pos: [modo === 'vertical' ? 1.1 : 1.55, modo === 'vertical' ? -1.0 : y2 - 0.85, 0], texto: modo === 'vertical' ? 'B · abajo y ancha' : 'Sección 2 (A₂, v₂)', activo: foco === 'salida' },
   );
   return {
     tags,
