@@ -41,6 +41,13 @@ inline constexpr ExperimentalCommand kCommands[] = {
     { CmdIds::CMD_REPLACE_TEXT,           "no reemplaza el texto del PDF: pone una caja blanca en una posici\xC3\xB3n fija" },
     { CmdIds::CMD_SCAN_RECTIFY_TO_PDF,    "usa esquinas fijas: no detecta el documento ni deja mover las esquinas" },
     { CmdIds::CMD_PDF_SCROLL_DIRECTION,   "la opci\xC3\xB3n se guarda pero nada la usa" },
+    // 28-nov-2026: el panel del tutor solo cambia de escena y pasa la sesión al cuaderno; estas cinco
+    // acciones vivían en la vista web que se quitó y hoy solo escriben un aviso.
+    { CmdIds::CMD_TUTOR_REWIND_STEP,      "el panel del tutor no tiene pasos que retroceder: solo muestra un aviso" },
+    { CmdIds::CMD_TUTOR_LOAD_ACTIVE_PDF,  "no carga el PDF en el tutor: solo muestra un aviso" },
+    { CmdIds::CMD_TUTOR_PASTE_CLIP,       "no pega el recorte en el tutor: solo muestra un aviso" },
+    { CmdIds::CMD_TUTOR_CIRCLE_ASK,       "no manda la zona encerrada al tutor: solo muestra un aviso" },
+    { CmdIds::CMD_TUTOR_IPAD_QR,          "no genera ning\xC3\xBAn c\xC3\xB3""digo QR: solo muestra un aviso" },
 };
 
 constexpr const ExperimentalCommand* Find(int commandId) noexcept {

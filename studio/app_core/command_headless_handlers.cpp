@@ -63,6 +63,14 @@ ResultadoComando ExtErr(const DescriptorComando& desc, std::string msg, json dat
     return r;
 }
 
+// Comandos que solo tienen sentido con la ventana abierta (un panel, un reproductor, un diálogo).
+// Se dice con honestidad: ok=false y requiere_interfaz=true, nunca un «ok» sin efecto (regla 14).
+ResultadoComando ExtNeedsGui(const DescriptorComando& desc, std::string motivo) {
+    ResultadoComando r = ExtErr(desc, std::move(motivo), { { "comando", desc.id }, { "legacy_cmd_id", desc.legacyCmdId } });
+    r.requiereInterfaz = true;
+    return r;
+}
+
 bool WriteBytesFile(const std::wstring& pathW, const std::vector<std::uint8_t>& bytes) {
     try {
         const fs::path p(pathW);
@@ -1171,11 +1179,33 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         if (imgId == 0) return ExtErr(desc, "No hay ninguna imagen en la pagina para recortar.");
         const auto* cur = CanvasManip::FindObjectConst(s.doc, tgt, imgId);
         AnnotationObject before = *cur, after = *cur;
-        after.bounds.w = (std::max)(24.0, after.bounds.w * args.value("factor_w", 0.85));
-        after.bounds.h = (std::max)(24.0, after.bounds.h * args.value("factor_h", 0.85));
+        // Recorte no destructivo, igual que en la ventana: se guarda qué parte de la foto se ve y el
+        // original queda intacto. Antes este comando encogía el cuadro (deformaba la foto) y decía
+        // «Imagen recortada». Con 'recorte': [izquierda, arriba, derecha, abajo] (0..1) se elige la zona.
+        if (args.contains("recorte") && args["recorte"].is_array() && args["recorte"].size() == 4u) {
+            const auto& r = args["recorte"];
+            for (std::size_t i = 0; i < 4u; ++i) {
+                if (!r[i].is_number()) return ExtErr(desc, "'recorte' debe tener cuatro n\xC3\xBAmeros entre 0 y 1.");
+            }
+            after.imageCrop.left = r[0].get<double>();
+            after.imageCrop.top = r[1].get<double>();
+            after.imageCrop.right = r[2].get<double>();
+            after.imageCrop.bottom = r[3].get<double>();
+        } else {
+            after.imageCrop.left = std::clamp(after.imageCrop.left + 0.08, 0.0, 0.40);
+            after.imageCrop.top = std::clamp(after.imageCrop.top + 0.08, 0.0, 0.40);
+            after.imageCrop.right = std::clamp(after.imageCrop.right - 0.08, 0.60, 1.0);
+            after.imageCrop.bottom = std::clamp(after.imageCrop.bottom - 0.08, 0.60, 1.0);
+        }
+        after.imageCrop.Clamp();
+        if (!(after.imageCrop.right > after.imageCrop.left && after.imageCrop.bottom > after.imageCrop.top)) {
+            return ExtErr(desc, "La zona de recorte queda vac\xC3\xAD" "a.");
+        }
         s.cmdStack.Execute(s.doc, std::make_unique<ModifyObjectCommand>(tgt, std::move(before), std::move(after)));
         s.MarcarEdicion();
-        return ExtOk(desc, "Imagen recortada", { { "object_id", imgId }, { "w", after.bounds.w }, { "h", after.bounds.h } });
+        const auto* now = CanvasManip::FindObjectConst(s.doc, tgt, imgId);
+        return ExtOk(desc, "Imagen recortada (el original se conserva)", { { "object_id", imgId },
+            { "recorte", json::array({ now->imageCrop.left, now->imageCrop.top, now->imageCrop.right, now->imageCrop.bottom }) } });
     }
     case CMD_TEXT_BOLD:
     case CMD_TEXT_ITALIC:
@@ -1423,15 +1453,9 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     }
     case CMD_SAVE_REUSABLE_SNIPPET: {
         const auto* cur = FindSelectedOrKind(s.doc, tgt, s.selectedObjectId);
-        std::vector<AnnotationObject> items;
-        if (cur) items.push_back(*cur);
-        else {
-            AnnotationObject sample{};
-            sample.kind = ObjectKind::TextBox;
-            sample.textUtf8 = "Elemento reutilizable";
-            sample.bounds = { 0, 0, 160, 48 };
-            items.push_back(std::move(sample));
-        }
+        // Sin nada que guardar se pide; antes se guardaba un cuadro inventado «Elemento reutilizable».
+        if (!cur) return ExtErr(desc, "Falta qu\xC3\xA9 guardar: selecciona el objeto que quieres reutilizar.");
+        std::vector<AnnotationObject> items{ *cur };
         const std::string sid = s.snippetLibrary.SaveSnippet(args.value("nombre", "Elemento"), args.value("categoria", "General"), items);
         return ExtOk(desc, "Elemento guardado en la biblioteca", { { "snippet_id", sid } });
     }
@@ -1725,10 +1749,14 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     case CMD_MEDIA_PLAY_PAUSE:
     case CMD_HTML_FREEZE_RESUME:
     case CMD_MEDIA_CAPTURE_FRAME:
-        return ExtOk(desc, "Control de medios ejecutado", { { "comando", desc.id } });
+        // El reproductor de video y el bloque HTML vivo están en la ventana. Antes respondía
+        // «Control de medios ejecutado» sin reproducir ni capturar nada.
+        return ExtNeedsGui(desc, desc.nombreEs + ": el reproductor solo existe con la ventana abierta.");
     case CMD_TEXTBOX_URL_TO_LINKCARD: {
-        const auto tid = EnsureTextBoxForEdit(s, tgt, "Ver https://example.org/clase");
-        const auto* cur = CanvasManip::FindObjectConst(s.doc, tgt, tid);
+        // Sin cuadro de texto no hay enlace que convertir: antes se inventaba uno con
+        // «Ver https://example.org/clase» (regla 13).
+        const auto* cur = FindSelectedOrKind(s.doc, tgt, s.selectedObjectId, ObjectKind::TextBox);
+        if (!cur) return ExtErr(desc, "Falta el cuadro de texto con el enlace: selecci\xC3\xB3nalo primero.");
         const auto spans = ExtractSafeInlineUrls(cur ? cur->textUtf8 : "");
         if (spans.empty()) return ExtOk(desc, "No se encontraron enlaces seguros en el cuadro de texto", { { "convertidos", 0 } });
         AnnotationObject lc{};
@@ -1744,20 +1772,17 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Enlace convertido a tarjeta", { { "object_id", raw->ObjectId() }, { "url", spans.front().normalizedUrlUtf8 } });
     }
 
-    // Tutor interactivo (usando TutorSessionStateMachine y BakeTutorSessionToDocument reales)
+    // Tutor interactivo. El panel y su sesión viven en la ventana: sin ella no hay nada que abrir ni
+    // que pasar al cuaderno. Antes estas órdenes respondían «ok» y solo escribían un aviso.
     case CMD_TUTOR_WHITEBOARD_OPEN:
+    case CMD_TUTOR_BAKE_TO_DOC:
+        return ExtNeedsGui(desc, desc.nombreEs + ": el panel del tutor solo existe con la ventana abierta.");
     case CMD_TUTOR_REWIND_STEP:
     case CMD_TUTOR_LOAD_ACTIVE_PDF:
     case CMD_TUTOR_PASTE_CLIP:
     case CMD_TUTOR_CIRCLE_ASK:
     case CMD_TUTOR_IPAD_QR:
-        s.statusBannerUtf8 = "Tutor: " + desc.nombreEs;
-        return ExtOk(desc, s.statusBannerUtf8, { { "accion_tutor", desc.id }, { "voz_activa", s.tutorVoiceActive } });
-    case CMD_TUTOR_BAKE_TO_DOC: {
-        Tutor::TutorSessionStateMachine tsm;
-        const auto rep = Tutor::BakeTutorSessionToDocument(s.doc, s.cmdStack, tgt, tsm, 72.0, 72.0);
-        return ExtOk(desc, rep.summaryUtf8.empty() ? "Sesion del tutor horneada" : rep.summaryUtf8, { { "objetos", rep.bakedObjectsCount } });
-    }
+        return ExtErr(desc, "Experimental: todav\xC3\xAD""a no funciona. El panel del tutor no tiene esta acci\xC3\xB3n.");
 
     // Integraciones Academicas TEC Digital & Gemini Notebook (modo sin red / consulta de estado local)
     case CMD_ACADEMIC_SYNC_TEC:

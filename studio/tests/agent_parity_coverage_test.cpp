@@ -235,7 +235,9 @@ int main(int argc, char** argv) {
             if (c.id == "ajustes.restaurar") {
                 runBridge.Ajustes().CrearPuntoRestauracion(sess, "Respaldo de prueba", adminActor);
             } else if (c.id == "objeto.img_enhance_whiteboard" || c.id == "objeto.img_remove_bg" ||
-                       c.id == "objeto.img_rotate_90" || c.id == "objeto.img_toggle_opacity" || c.id == "objeto.img_crop") {
+                       c.id == "objeto.img_rotate_90" || c.id == "objeto.img_toggle_opacity" || c.id == "objeto.img_crop" ||
+                       c.id == "imagen.enderezar_pizarra" || c.id == "imagen.filtrar_pizarra") {
+                // La foto insertada queda seleccionada: las órdenes de imagen trabajan sobre ella.
                 runBridge.Comandos().Ejecutar("multimedia.insertar_imagen", seedCtx, { { "ruta", fPng.string() } });
             } else if (c.id == "exportar.circuit") {
                 runBridge.Comandos().Ejecutar("stem.add_circuit", seedCtx, { { "netlist", "V1 1 0 12\nR1 1 2 1000\nR2 2 0 1000" } });
@@ -315,9 +317,25 @@ int main(int argc, char** argv) {
         else if (c.id == "tinta.ortografia") args["texto"] = "ecuacion fisica";
         else if (c.id == "nota.idioma") args["idioma"] = "es-CR";
         else if (c.id == "documento.importar_markdown_bloques") args["markdown"] = "# Prueba\n> Cita";
+        else if (c.id == "imagen.enderezar_pizarra") args["esquinas"] = json::array({ json::array({ 4, 3 }), json::array({ 60, 2 }), json::array({ 62, 45 }), json::array({ 2, 46 }) });
 
         ContextoComando execCtx{ sess, &runBridge.Ajustes(), adminActor };
         const ResultadoComando res = runBridge.Comandos().Ejecutar(c.id, execCtx, args);
+        // Órdenes que solo existen con la ventana (un panel o un reproductor): sin ella deben decirlo
+        // (ok=false y requiere_interfaz=true). Antes respondían «ok» sin hacer nada (regla 14).
+        static const std::set<std::string> kSoloConVentana = {
+            "tutor.abrir_pizarra", "tutor.hornear_documento",
+            "multimedia.media_play_pause", "multimedia.html_freeze_resume", "multimedia.media_capture_frame",
+        };
+        if (kSoloConVentana.count(c.id)) {
+            if (res.ok || !res.requiereInterfaz) {
+                std::cerr << "[FAIL] " << c.id << " debe decir que requiere la ventana, no responder ok: " << res.mensaje << "\n";
+                ++g_failures;
+            } else {
+                ++stablePassed;
+            }
+            continue;
+        }
         if (!res.ok || res.requiereInterfaz) {
             std::cerr << "[FAIL] Stable command failed headlessly: " << c.id
                       << " (legacy=" << c.legacyCmdId << ", requiereInterfaz=" << res.requiereInterfaz
@@ -344,7 +362,10 @@ int main(int argc, char** argv) {
             "estudio.check_my_work", "estudio.teach_me", "estudio.local_qa",
             "multimedia.insertar_imagen", "multimedia.insert_printout",
             "multimedia.insert_video_clip", "multimedia.insert_link_card",
-            "objeto.img_enhance_whiteboard", "objeto.img_remove_bg", "exportar.circuit"
+            "objeto.img_enhance_whiteboard", "objeto.img_remove_bg", "exportar.circuit",
+            // 28-nov-2026: antes inventaban una foto gris de 16x16, un enlace o un cuadro de texto.
+            "imagen.enderezar_pizarra", "imagen.filtrar_pizarra",
+            "multimedia.textbox_url_to_linkcard", "conocimiento.save_reusable_snippet"
         };
         std::size_t failedClosedCount = 0;
         for (const char* cid : kMustFailWithoutArgs) {

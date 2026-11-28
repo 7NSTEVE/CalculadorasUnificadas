@@ -75,6 +75,43 @@ bool WriteTextUtf8(const std::wstring& pathW, const std::string& text) {
     }
 }
 
+// Pixeles de una foto del documento (sus propios bytes, nunca una imagen de muestra) en BGRA.
+bool DecodeImageBytesToBgra(const std::vector<std::uint8_t>& bytes, DocStudio::RasterImageBgra32& out) {
+    DocStudio::ImageProc::RgbaImage rgba{};
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool ok = DocStudio::ImageProc::DecodeImageBytesWic(bytes.data(), bytes.size(), rgba) && rgba.Valid();
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+    if (!ok) return false;
+    out.width = rgba.width;
+    out.height = rgba.height;
+    out.pixels.resize(rgba.rgba.size());
+    for (std::size_t i = 0; i + 3u < rgba.rgba.size(); i += 4u) {
+        out.pixels[i + 0] = rgba.rgba[i + 2];
+        out.pixels[i + 1] = rgba.rgba[i + 1];
+        out.pixels[i + 2] = rgba.rgba[i + 0];
+        out.pixels[i + 3] = rgba.rgba[i + 3];
+    }
+    return out.Valid();
+}
+
+bool EncodeBgraToPng(const DocStudio::RasterImageBgra32& img, std::vector<std::uint8_t>& outPng) {
+    if (!img.Valid()) return false;
+    DocStudio::ImageProc::RgbaImage rgba{};
+    rgba.width = img.width;
+    rgba.height = img.height;
+    rgba.rgba.resize(img.pixels.size());
+    for (std::size_t i = 0; i + 3u < img.pixels.size(); i += 4u) {
+        rgba.rgba[i + 0] = img.pixels[i + 2];
+        rgba.rgba[i + 1] = img.pixels[i + 1];
+        rgba.rgba[i + 2] = img.pixels[i + 0];
+        rgba.rgba[i + 3] = img.pixels[i + 3];
+    }
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool ok = DocStudio::ImageProc::EncodeRgbaToPngWic(rgba, outPng) && !outPng.empty();
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+    return ok;
+}
+
 ResultadoComando MakeOk(
     const DescriptorComando& desc,
     std::string msg,
@@ -487,20 +524,68 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
 
         if (desc.id == "imagen.enderezar_pizarra" || desc.id == "imagen.filtrar_pizarra") {
-            RasterImageBgra32 sample{};
-            sample.width = 16;
-            sample.height = 16;
-            sample.pixels.assign(16u * 16u * 4u, 220u);
+            // Trabaja sobre la foto de la persona (la seleccionada o 'object_id'). Hasta el 28-nov
+            // procesaba una imagen gris inventada de 16x16 y respondía «aplicado» (reglas 13 y 14).
+            const std::uint64_t oid = args.value("object_id", s.selectedObjectId);
+            const AnnotationObject* photo = (oid != 0) ? CanvasManip::FindObjectConst(s.doc, tgt, oid) : nullptr;
+            if (!photo || photo->kind != ObjectKind::Image) {
+                return MakeErr(desc, "Falta la foto: selecciona una imagen o pasa 'object_id'.");
+            }
+            const std::vector<std::uint8_t>* bytes = !photo->pngBytes.empty() ? &photo->pngBytes : s.doc.FindAsset(photo->assetKey);
+            RasterImageBgra32 src{};
+            if (!bytes || bytes->empty() || !DecodeImageBytesToBgra(*bytes, src)) {
+                return MakeErr(desc, "No se pudo leer la foto seleccionada.");
+            }
             RasterImageBgra32 out{};
             bool ok = false;
             if (desc.id == "imagen.enderezar_pizarra") {
-                const DocPoint corners[4] = { { 1, 1 }, { 14, 1 }, { 14, 14 }, { 1, 14 } };
-                ok = WhiteboardGeometry::RectifyWhiteboardPerspectiveBgra32(sample, corners, 16, 16, out);
+                // Las cuatro esquinas de la pizarra en píxeles de la foto: arriba-izquierda, arriba-derecha,
+                // abajo-derecha y abajo-izquierda. Sin ellas no se adivina nada.
+                if (!args.contains("esquinas") || !args["esquinas"].is_array() || args["esquinas"].size() != 4u) {
+                    return MakeErr(desc, "Faltan las cuatro esquinas de la pizarra ('esquinas': [[x,y],[x,y],[x,y],[x,y]] "
+                                         "en p\xC3\xADxeles de la foto, desde arriba a la izquierda y en el sentido del reloj).");
+                }
+                DocPoint corners[4]{};
+                for (std::size_t i = 0; i < 4u; ++i) {
+                    const auto& c = args["esquinas"][i];
+                    if (!c.is_array() || c.size() != 2u || !c[0].is_number() || !c[1].is_number()) {
+                        return MakeErr(desc, "Cada esquina debe ser [x, y] en p\xC3\xADxeles de la foto.");
+                    }
+                    corners[i] = { c[0].get<double>(), c[1].get<double>() };
+                    if (corners[i].x < 0.0 || corners[i].y < 0.0 || corners[i].x > src.width || corners[i].y > src.height) {
+                        return MakeErr(desc, "Una esquina cae fuera de la foto.");
+                    }
+                }
+                const auto dist = [](DocPoint a, DocPoint b) { return std::hypot(a.x - b.x, a.y - b.y); };
+                const int outW = std::clamp(static_cast<int>(std::lround((std::max)(dist(corners[0], corners[1]), dist(corners[3], corners[2])))), 8, 8192);
+                const int outH = std::clamp(static_cast<int>(std::lround((std::max)(dist(corners[0], corners[3]), dist(corners[1], corners[2])))), 8, 8192);
+                ok = WhiteboardGeometry::RectifyWhiteboardPerspectiveBgra32(src, corners, outW, outH, out);
             } else {
-                const auto mode = static_cast<WhiteboardGeometry::WhiteboardFilterMode>(args.value("modo", 1));
-                ok = WhiteboardGeometry::EnhanceWhiteboardBgra32(sample, mode, args.value("fuerza", 0.85), out);
+                const int modo = std::clamp(args.value("modo", 1), 1, 3); // 1 blanca, 2 verde, 3 negra
+                ok = WhiteboardGeometry::EnhanceWhiteboardBgra32(
+                    src, static_cast<WhiteboardGeometry::WhiteboardFilterMode>(modo), std::clamp(args.value("fuerza", 0.85), 0.0, 1.0), out);
             }
-            return MakeOk(desc, ok ? "Procesamiento local de pizarra aplicado" : "No se pudo procesar la imagen", { { "ok", ok }, { "ancho", out.width }, { "alto", out.height } });
+            std::vector<std::uint8_t> png;
+            if (!ok || !out.Valid() || !EncodeBgraToPng(out, png)) {
+                return MakeErr(desc, "No se pudo procesar la foto.");
+            }
+            AnnotationObject before = *photo;
+            AnnotationObject after = *photo;
+            after.pngBytes = std::move(png);
+            after.assetKey.clear();
+            after.assetSha256.clear();
+            after.imagePixelW = out.width;
+            after.imagePixelH = out.height;
+            if (desc.id == "imagen.enderezar_pizarra") {
+                after.imageCrop = NormalizedCropRect{};
+                after.bounds.h = after.bounds.w * static_cast<double>(out.height) / static_cast<double>((std::max)(1, out.width));
+            }
+            if (!s.cmdStack.Execute(s.doc, std::make_unique<ModifyObjectCommand>(tgt, std::move(before), std::move(after)))) {
+                return MakeErr(desc, "La foto est\xC3\xA1 bloqueada o ya no existe.");
+            }
+            s.MarcarEdicion();
+            return MakeOk(desc, desc.id == "imagen.enderezar_pizarra" ? "Foto enderezada (se puede deshacer)" : "Foto limpiada (se puede deshacer)",
+                          { { "object_id", oid }, { "ancho", out.width }, { "alto", out.height } });
         }
 
         if (desc.id == "tinta.anclar_objeto") {

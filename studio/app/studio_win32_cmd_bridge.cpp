@@ -2316,9 +2316,15 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
         break;
     }
     case CMD_INSERT_SYNCED_BLOCK: {
-        std::wstring syncW = L":::sync[teorema_base]\nTeorema fundamental compartido entre notas\n:::";
+        // Sin texto de ejemplo: antes el cuadro venía lleno con un «teorema» inventado que entraba al
+        // cuaderno si se daba Aceptar (regla 13).
+        std::wstring syncW;
         if (ShowTextPrompt(st->hwndMain, L"Insertar Bloque Sincronizado",
-                L"Contenido del bloque sincronizado (:::sync[id] ... :::):", syncW, nullptr, nullptr, true, false)) {
+                L"Contenido del bloque sincronizado (:::sync[nombre] ... :::):", syncW, nullptr, nullptr, true, false)) {
+            if (syncW.find_first_not_of(L" \t\r\n") == std::wstring::npos) {
+                st->statusBannerUtf8 = "Falta el contenido del bloque sincronizado.";
+                break;
+            }
             double x = 80.0, y = 80.0;
             NextCardPlacement(st, x, y);
             AnnotationObject tb;
@@ -4007,10 +4013,9 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
     }
     case CMD_INSERT_LINK_CARD: {
         if (IsDocumentLockedForEdit(st)) break;
+        // El diálogo se abre vacío: antes traía un enlace de ejemplo (Desmos) que entraba al cuaderno
+        // si se daba Aceptar (regla 13). El propio diálogo exige título y una dirección segura.
         ClosureDialogs::LinkCardInput inp{};
-        inp.titleUtf8 = "Calculadora Desmos / Referencia";
-        inp.urlUtf8 = "https://www.desmos.com/calculator";
-        inp.descriptionUtf8 = "Recurso interactivo de apoyo para el curso";
         if (ClosureDialogs::ShowInsertLinkCardDialog(st->hwndMain, st->doc.Pages().size(), inp)) {
             double x = 80.0, y = 80.0;
             NextCardPlacement(st, x, y);
