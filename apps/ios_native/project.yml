@@ -136,6 +136,7 @@ targets:
       - path: ../../assets/roms
         type: folder
         buildPhase: resources
+        optional: true
       - path: ../../assets/skins
         type: folder
         buildPhase: resources
