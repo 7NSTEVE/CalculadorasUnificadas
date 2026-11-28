@@ -177,7 +177,7 @@ def main() -> int:
     if platform.system() == "Windows":
         ctest_cmd.extend(["-C", "Release"])
     if not has_roms:
-        # Exclude ROM-dependent smoke tests when proprietary ROM dumps are not present in CI
+        # Exclude ROM-dependent smoke tests when ROM dumps are not present in CI
         ctest_cmd.extend(["-E", "cg50_android_smoke|cg50_thread_isolation|cw2_headless|nx_regression"])
     steps.append(run_step("ctest_host_release", ctest_cmd, env_extra={"CG50_CERT_STRICT_NO_HLE": "1"}))
 

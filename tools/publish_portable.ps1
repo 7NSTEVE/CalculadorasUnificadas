@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 
 # Local portable staging script ONLY: copies built native artifacts, skins,
 # certification reports and generates a SHA-256 manifest. Never runs git push,
-# never modifies remote visibility, and excludes proprietary ROMs by default.
+# never modifies remote visibility.
 
 $resolvedMono = (Resolve-Path $MonoRoot).Path
 if ([string]::IsNullOrWhiteSpace($BuildDir)) {
@@ -76,7 +76,7 @@ if (Test-Path -LiteralPath $certDir -PathType Container) {
     }
 }
 
-# 3. Skins (non-proprietary UI faceplates)
+# 3. Skins (UI faceplates)
 $skinsSrc = Join-Path $resolvedMono "apps\android\assets_staged\skins"
 if (Test-Path -LiteralPath $skinsSrc -PathType Container) {
     $stageSkins = Join-Path $TargetDir "skins"

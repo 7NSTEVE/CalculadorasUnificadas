@@ -9,6 +9,3 @@ This repository is licensed under the **GNU General Public License v3.0 (GPL-3.0
 
 ## Frontend Visualization Libraries (Offline Vendored)
 - **`assets/cuadernu/tutor_web/vendor/three.module.js` & `three.core.js`**: **Three.js r187** (MIT License, see `assets/cuadernu/tutor_web/vendor/LICENCIA_THREE.txt`), bundled locally for 100% offline WebGL2 interactive 3D physics visuals inside CuadernU.
-
-## Proprietary Firmware Notice
-CASIO calculator ROM images, add-ins (`.g3a`), and RAM/state dumps under `assets/roms/` are proprietary to CASIO Computer Co., Ltd., are excluded from Git via `.gitignore`, and must not be committed to public repositories or distributed without authorization.

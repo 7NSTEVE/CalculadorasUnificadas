@@ -76,7 +76,7 @@ queue_diag.log
 calc_debug.log
 *.log
 
-# Official CASIO manuals (copyrighted PDFs) and extracted page text: kept in private_local/manuales/
+# Official CASIO manuals (PDF) and extracted page text: kept in private_local/manuales/
 assets/manuals/
 
 # Python bytecode & heavy binary test captures

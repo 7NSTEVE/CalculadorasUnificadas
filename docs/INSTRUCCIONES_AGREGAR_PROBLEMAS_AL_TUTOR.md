@@ -227,7 +227,7 @@ El material está en `Física II/`: son 100 archivos, 97 de ellos PDF. Se hace p
 1. **Revisá el material de `Física II/`,** después de comprobar que Git lo ignora (sección 0, regla 3):
    - **Exámenes:** `Exámenes Anteriores/`, con las carpetas `Examen I`, `Examen II`, `Examen III` y `Exámenes de Reposición`. Adentro hay una carpeta por semestre, de I-2023 a I-2026: 53 PDF en total.
    - **Hojas de fórmulas oficiales:** en `Documentos públicos de Cátedra de Física General II/`, en las carpetas «Instrucciones Generales y Formulario…».
-   - **Lo demás:** `Capítulos del libro`, `Presentaciones`, `Tareas` e `Información examenes`. Los capítulos del libro tienen derechos de autor: sirven para entender los temas, pero no se copian a las lecciones.
+   - **Lo demás:** `Capítulos del libro`, `Presentaciones`, `Tareas` e `Información examenes`. Los capítulos del libro sirven para entender los temas, pero no se copian a las lecciones.
    - **Si falta el programa del curso,** pedíselo al dueño.
 2. **Hacé el inventario de 2.1 para ese curso.** Leé el encabezado de cada PDF, porque el nombre del archivo puede mentir.
 3. **Escribí `build/agregar_problemas/fisica_general_ii/PROPUESTA.md`** con:
