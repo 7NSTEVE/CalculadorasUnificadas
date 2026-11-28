@@ -267,9 +267,23 @@ StageValidationResult AiCanvasCreator::StageToolCall(
             res.errorOrWarningUtf8 = "Grafica requiere campo 'expresion'.";
             return res;
         }
+        // Verify mathematical expression with deterministic EngineeringCas at a safe sample point
+        Cas::SymbolEnv plotEnv;
+        Cas::QuantityValue probeVal{};
+        probeVal.value = { 1.0, 0.0 };
+        plotEnv["x"] = probeVal;
+        plotEnv["y"] = probeVal;
+        plotEnv["t"] = probeVal;
+        const auto casProbe = Cas::EvaluateExpression(expr, plotEnv);
+        if (!casProbe.ok) {
+            res.casBlocked = true;
+            res.errorOrWarningUtf8 = "CAS rechazo la expresion de grafica (" + expr + "): " + casProbe.errorUtf8;
+            return res;
+        }
         obj.kind = ObjectKind::PlotBlock;
-        obj.plotConfigUtf8 = json{ { "kind", toolNameUtf8 }, { "expr", expr }, { "args", args } }.dump();
+        obj.plotConfigUtf8 = json{ { "kind", toolNameUtf8 }, { "expr", expr }, { "args", args }, { "cas_sample", casProbe.formattedResultUtf8 } }.dump();
         op.casVerified = true;
+        op.casDiagnosticUtf8 = "Expresion de grafica verificada por CAS en (1,1): " + casProbe.formattedResultUtf8;
         op.previewObject = std::move(obj);
         op.hasPreviewObject = true;
     } else if (toolNameUtf8 == "insertar_escena_3d" || toolNameUtf8 == "insertar_modelo_3d") {
@@ -283,12 +297,32 @@ StageValidationResult AiCanvasCreator::StageToolCall(
         obj.captionUtf8 = "Escena 3D nativa: " + mod;
         op.previewObject = std::move(obj);
         op.hasPreviewObject = true;
-    } else {
-        // Other validated structural / annotation / card commands staged cleanly
-        obj.kind = ObjectKind::TextBox;
-        obj.textUtf8 = "[" + toolNameUtf8 + "] " + args.dump();
+    } else if (toolNameUtf8 == "generar_imagen") {
+        res.errorOrWarningUtf8 = "generar_imagen requiere un proveedor externo de generacion de imagenes configurado.";
+        return res;
+    } else if (toolNameUtf8 == "crear_tarjetas" || toolNameUtf8 == "crear_cuestionario" || toolNameUtf8 == "crear_base") {
+        const std::string listKey = (toolNameUtf8 == "crear_base") ? "columnas"
+            : ((toolNameUtf8 == "crear_cuestionario") ? "preguntas" : "tarjetas");
+        if (!args.contains(listKey) || !args[listKey].is_array() || args[listKey].empty()) {
+            res.errorOrWarningUtf8 = toolNameUtf8 + " requiere arreglo no vacio '" + listKey + "'.";
+            return res;
+        }
+        obj.kind = ObjectKind::TableBlock;
+        obj.tableJsonUtf8 = json{ { "schema", toolNameUtf8 }, { "items", args[listKey] } }.dump();
+        obj.captionUtf8 = args.value("titulo", toolNameUtf8);
         op.previewObject = std::move(obj);
         op.hasPreviewObject = true;
+    } else if (toolNameUtf8 == "mover" || toolNameUtf8 == "alinear" || toolNameUtf8 == "agrupar" || toolNameUtf8 == "cambiar_estilo") {
+        if (!args.contains("objeto_id") && !args.contains("objetos")) {
+            res.errorOrWarningUtf8 = toolNameUtf8 + " requiere 'objeto_id' o 'objetos' para operar sobre elementos existentes.";
+            return res;
+        }
+        op.hasPreviewObject = false;
+    } else if (toolNameUtf8 == "nueva_pagina") {
+        op.hasPreviewObject = false;
+    } else {
+        res.errorOrWarningUtf8 = "Herramienta no soportada: " + toolNameUtf8;
+        return res;
     }
 
     staged_.push_back(std::move(op));
@@ -306,17 +340,22 @@ bool AiCanvasCreator::AcceptAllAtomic(
         if (outErr) *outErr = "No hay sugerencias pendientes en la capa Sugerencia.";
         return false;
     }
+    lastCommittedObjectIds_.clear();
     cmdStack.BeginTransaction("Sugerencia IA (" + std::to_string(staged_.size()) + " acciones)");
     for (auto& op : staged_) {
         if (op.hasPreviewObject) {
             AnnotationObject ins = op.previewObject;
             ins.id = doc.AllocateObjectId();
             ins.zOrder = doc.AllocateZOrder();
-            cmdStack.Execute(doc, std::make_unique<AddObjectCommand>(target, std::move(ins)));
+            const std::uint64_t assignedId = ins.id;
+            if (cmdStack.Execute(doc, std::make_unique<AddObjectCommand>(target, std::move(ins)))) {
+                lastCommittedObjectIds_.push_back(assignedId);
+            }
         }
     }
     const bool committed = cmdStack.CommitTransaction(doc);
     if (committed) staged_.clear();
+    else lastCommittedObjectIds_.clear();
     return committed;
 }
 

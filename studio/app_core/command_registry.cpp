@@ -24,6 +24,7 @@
 #include "../pdf/pdf_writer.hpp"
 #include "../pdf/table_interop.hpp"
 #include "../core/whiteboard_and_geometry.hpp"
+#include "../core/ai_canvas_agent.hpp"
 #include "../core/crdt_sync_engine.hpp"
 #include "../engine/three_d/math_plots_and_gltf_3d.hpp"
 #include "../engine/three_d/physics_scenes_3d.hpp"
@@ -578,19 +579,34 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         if (desc.id == "youtube.abrir") {
             const std::string url = args.value("url", "https://youtu.be/dQw4w9WgXcQ?t=15");
             const auto parsed = YoutubeNative::ParseYoutubeUrl(url);
+            if (!parsed.valid) {
+                return MakeErr(desc, "URL de YouTube no valida", { { "url", url }, { "webview", false } });
+            }
             YoutubeNative::YoutubeVideoMetadata meta{};
-            meta.status = parsed.valid ? YoutubeNative::YoutubeResolveStatus::Ok : YoutubeNative::YoutubeResolveStatus::InvalidUrl;
+            meta.status = YoutubeNative::YoutubeResolveStatus::Ok;
             meta.videoId = parsed.videoId;
-            meta.titleUtf8 = args.value("titulo", "Clase nativa YouTube");
+            meta.titleUtf8 = args.value("titulo", "Video YouTube (" + parsed.videoId + ")");
             meta.durationMs = args.value("duracion_ms", std::uint64_t{ 600000 });
-            meta.streams = {
-                { "137", 1080, 60, "avc1", 3200, false, false, "native://stream/1080p" },
-                { "136", 720, 30, "vp9", 1600, false, false, "native://stream/720p" },
-                { "251", 0, 0, "opus", 160, true, false, "native://stream/audio" }
-            };
+            if (args.contains("streams") && args["streams"].is_array()) {
+                for (const auto& stj : args["streams"]) {
+                    YoutubeNative::YoutubeStreamVariant sv{};
+                    sv.formatId = stj.value("format_id", "18");
+                    sv.heightPx = stj.value("height", 720);
+                    sv.fps = stj.value("fps", 30);
+                    sv.codecUtf8 = stj.value("codec", "avc1");
+                    sv.bitrateKbps = stj.value("bitrate", 1200);
+                    sv.audioOnly = stj.value("audio_only", false);
+                    sv.hasDrm = stj.value("drm", false);
+                    sv.streamUrlUtf8 = stj.value("url", "");
+                    meta.streams.push_back(std::move(sv));
+                }
+            }
             const auto st = s.youtubeSession.OpenFromMetadata(std::move(meta), parsed.startTimeSec * 1000ULL);
-            return MakeOk(desc, st == YoutubeNative::YoutubeResolveStatus::Ok ? "Video abierto en visor nativo" : "Enlace no valido", {
-                { "ok", st == YoutubeNative::YoutubeResolveStatus::Ok }, { "video_id", parsed.videoId }, { "webview", false }
+            return MakeOk(desc, "Sesion nativa de YouTube inicializada", {
+                { "ok", st == YoutubeNative::YoutubeResolveStatus::Ok },
+                { "video_id", parsed.videoId },
+                { "webview", false },
+                { "streams_cargados", s.youtubeSession.Metadata().streams.size() }
             });
         }
 
@@ -665,18 +681,34 @@ ResultadoComando ExecuteHeadlessByDescriptor(
 
         if (desc.id == "ia.agente_ejecutar") {
             s.agentStopRequested = false;
-            AnnotationObject note{};
-            note.kind = ObjectKind::TextBox;
-            note.layerId = s.doc.ActiveLayerId();
-            note.bounds = { 84.0, 210.0, 320.0, 72.0 };
-            note.textUtf8 = args.value("objetivo", "Paso ejecutado por agente autonomo");
-            note.captionUtf8 = "Agente IA";
-            auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(note));
-            const AddObjectCommand* raw = cmd.get();
-            s.cmdStack.Execute(s.doc, std::move(cmd));
-            s.lastAgentCreatedObjectIds.push_back(raw->ObjectId());
+            AiCanvas::AiCanvasCreator creator;
+            const std::string tool = args.contains("expresion") ? "insertar_ecuacion" : "escribir_texto";
+            json toolArgs = json::object();
+            if (tool == "insertar_ecuacion") {
+                toolArgs["expresion"] = args.value("expresion", "");
+            } else {
+                toolArgs["texto"] = args.value("objetivo", "Paso ejecutado por agente autonomo");
+            }
+            toolArgs["x"] = args.value("x", 84.0);
+            toolArgs["y"] = args.value("y", 210.0);
+            toolArgs["w"] = args.value("w", 320.0);
+            toolArgs["h"] = args.value("h", 72.0);
+            const auto staged = creator.StageToolCall(s.doc, tgt.isCanvas ? 0u : tgt.pageIndex, tool, toolArgs);
+            if (!staged.accepted) {
+                return MakeErr(desc, staged.errorOrWarningUtf8, { { "bloqueado_cas", staged.casBlocked } });
+            }
+            std::string err;
+            if (!creator.AcceptAllAtomic(s.doc, s.cmdStack, tgt, &err)) {
+                return MakeErr(desc, err);
+            }
+            const auto& ids = creator.LastCommittedObjectIds();
+            for (const auto oid : ids) s.lastAgentCreatedObjectIds.push_back(oid);
             s.MarcarEdicion();
-            return MakeOk(desc, "Tarea de agente ejecutada sobre el cuaderno", { { "object_id", raw->ObjectId() }, { "pasos", 1 } });
+            return MakeOk(desc, "Tarea de agente ejecutada y verificada sobre el cuaderno", {
+                { "object_id", ids.empty() ? std::uint64_t{ 0 } : ids.front() },
+                { "herramienta", tool },
+                { "pasos", ids.size() }
+            });
         }
 
         if (desc.id == "ia.agente_detener") {
@@ -816,7 +848,27 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             else if (vista == "superior") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Superior);
             else if (vista == "corte") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Corte);
             else cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Perspectiva);
-            return MakeOk(desc, "Camara 3D actualizada", { { "vista", vista }, { "corte_activo", cam.clipEnabled } });
+            bool updatedScene = false;
+            if (!tgt.isCanvas && tgt.pageIndex < s.doc.Pages().size()) {
+                auto& objs = s.doc.MutablePages()[tgt.pageIndex].objects;
+                for (auto it = objs.rbegin(); it != objs.rend(); ++it) {
+                    if (it->kind == ObjectKind::PlotBlock && it->plotConfigUtf8.find("vitral_3d") != std::string::npos) {
+                        json cfg = json::parse(it->plotConfigUtf8, nullptr, false);
+                        if (cfg.is_object()) {
+                            cfg["camara_vista"] = vista;
+                            cfg["corte_activo"] = cam.clipEnabled;
+                            it->plotConfigUtf8 = cfg.dump();
+                            updatedScene = true;
+                            s.MarcarEdicion();
+                            break;
+                        }
+                    }
+                }
+            }
+            s.statusBannerUtf8 = "Camara 3D: " + vista;
+            return MakeOk(desc, "Camara 3D actualizada", {
+                { "vista", vista }, { "corte_activo", cam.clipEnabled }, { "escena_actualizada", updatedScene }
+            });
         }
         if (desc.id == "escena3d.graficar_superficie") {
             Vitral::ThreeD::SurfacePlot3DOptions opts{};
@@ -825,17 +877,42 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             Vitral::ThreeD::Scene3D sc{};
             std::string err;
             if (!Vitral::ThreeD::MathPlotsAndGltf3D::BuildSurfacePlotScene(opts, sc, &err)) return MakeErr(desc, err);
-            return MakeOk(desc, "Superficie 3D nativa generada", {
-                { "expresion", opts.exprZofXYUtf8 }, { "mallas", sc.meshes.size() }
+            std::size_t totalVerts = 0;
+            for (const auto& m : sc.meshes) totalVerts += m.vertices.size();
+            AnnotationObject obj{};
+            obj.kind = ObjectKind::PlotBlock;
+            obj.layerId = s.doc.ActiveLayerId();
+            obj.bounds = { 80.0, 96.0, 380.0, 260.0 };
+            obj.plotConfigUtf8 = json{
+                { "kind", "vitral_3d_surface" },
+                { "expresion", opts.exprZofXYUtf8 },
+                { "resolucion", opts.gridResolution },
+                { "mallas", sc.meshes.size() },
+                { "vertices", totalVerts }
+            }.dump();
+            obj.captionUtf8 = "Superficie 3D: z = " + opts.exprZofXYUtf8;
+            auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(obj));
+            const AddObjectCommand* raw = cmd.get();
+            s.cmdStack.Execute(s.doc, std::move(cmd));
+            s.MarcarEdicion();
+            return MakeOk(desc, "Superficie 3D nativa generada e insertada en la pagina", {
+                { "object_id", raw->ObjectId() },
+                { "expresion", opts.exprZofXYUtf8 },
+                { "mallas", sc.meshes.size() },
+                { "vertices", totalVerts }
             });
         }
         if (desc.id == "stem.verificar_unidades") {
             const std::string expr = args.value("expresion", "120 km/h | m/s");
             const auto q = StemSuperpowers::DimensionalUnitEngine::EvaluateDimensionalExpression(expr);
-            return MakeOk(desc, q.diagnosticUtf8, {
+            const json payload = {
                 { "ok", q.ok }, { "error_dimensional", q.dimensionMismatch },
                 { "valor_convertido", q.convertedValue }, { "unidad", q.targetUnitUtf8 }
-            });
+            };
+            if (!q.ok || q.dimensionMismatch) {
+                return MakeErr(desc, q.diagnosticUtf8, payload);
+            }
+            return MakeOk(desc, q.diagnosticUtf8, payload);
         }
     }
 

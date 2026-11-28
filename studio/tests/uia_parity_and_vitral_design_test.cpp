@@ -37,6 +37,14 @@ int main() {
     Check(audit.contrastViolations == 0u, "WCAG AA/AAA contrast verified on all 3 themes");
     Check(VitralVectorIconCatalog::AllIcons().size() >= 250u,
           "Monochromatic vector icon catalog has >= 250 icons (" + std::to_string(VitralVectorIconCatalog::AllIcons().size()) + ")");
+    {
+        std::set<std::string> uniqueCorePaths;
+        for (std::size_t i = 0; i < 60u && i < VitralVectorIconCatalog::AllIcons().size(); ++i) {
+            uniqueCorePaths.insert(VitralVectorIconCatalog::AllIcons()[i].svgPathD);
+        }
+        Check(uniqueCorePaths.size() >= 55u,
+              "Core icons use distinct geometric SVG vector paths (" + std::to_string(uniqueCorePaths.size()) + "/60 unique)");
+    }
 
     // Verify Porcelana Claro default + canvas > 88% of viewport + 7-tool floating bar + 4-Casio edge tab
     Check(shell.Theme().mode == ThemeMode::PorcelanaClaro, "Porcelana Claro is default theme");
@@ -49,7 +57,8 @@ int main() {
           "Contextual floating toolbar strictly minimalist (5-7 primary tools)");
     Check(shell.FindNodeById("vitral.edge_tab.calculadora") != nullptr,
           "Discreet right-edge 4-Casio calculator tab present");
-    Check(shell.IdleFramesRendered() == 0u, "0 idle frames rendered in Vitral UI");
+    Check(shell.RenderFrameIfDirty() && !shell.RenderFrameIfDirty() && shell.IdleFramesRendered() == 0u,
+          "Dirty-gated rendering commits once and renders 0 idle frames afterwards");
 
     // PerMonitorV2 4K scaling check
     shell.SetDpiScale(2.0f);

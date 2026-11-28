@@ -47,11 +47,15 @@ private func cu_session_create() -> OpaquePointer?
 private func cu_session_destroy(_ h: OpaquePointer?)
 @_silgen_name("cu_execute_command_json")
 private func cu_execute_command_json(_ h: OpaquePointer?, _ cmd: UnsafePointer<CChar>, _ args: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("cu_calc_select_model")
+private func cu_calc_select_model(_ h: OpaquePointer?, _ modelIndex: Int32) -> Int32
 @_silgen_name("cu_string_free")
 private func cu_string_free(_ s: UnsafeMutablePointer<CChar>?)
 #endif
 
 public final class VitralIpadUnifiedSession {
+    public static let shared = VitralIpadUnifiedSession()
+
     public private(set) var activeCasioModel: CuadernuCasioModelIPad = .fx570LaX
     public private(set) var calculatorPanelVisible: Bool = false
     public private(set) var usesWebView: Bool = false // Strict Zero-WebView invariant
@@ -92,24 +96,45 @@ public final class VitralIpadUnifiedSession {
     }
 
     /// Imports a whiteboard photo arriving via AirDrop, Share Sheet, or Continuity Camera
-    /// into the active .cudoc v2 page and triggers local perspective rectification + filter.
+    /// by delegating to the native C ABI pipeline (returns honest error when FFI is not linked).
     public func ingestWhiteboardPhotoFromAirDrop(imageData: Data, filename: String) -> [String: Any] {
+        guard !imageData.isEmpty else {
+            return ["ok": false, "error": "empty_image_data", "filename": filename]
+        }
+        #if CUADERNU_FFI_LINKED
+        let escapedName = filename.replacingOccurrences(of: "\"", with: "\\\"")
+        let rawResp = executeCommandJson(
+            id: "imagen.enderezar_pizarra",
+            argsJson: "{\"archivo\":\"\(escapedName)\",\"bytes\":\(imageData.count)}"
+        )
+        if let data = rawResp.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return parsed
+        }
+        return ["ok": false, "error": "invalid_ffi_json_response", "filename": filename]
+        #else
         return [
-            "ok": !imageData.isEmpty,
+            "ok": false,
+            "error": "ffi_not_linked_requires_xcode_xcframework_build",
             "filename": filename,
-            "bytes": imageData.count,
-            "pipeline": "3.2-bis_whiteboard_local_homography_and_filter",
-            "format": "cudoc_v2_blob_sha256"
+            "bytes": imageData.count
         ]
+        #endif
     }
 
     /// Toggles the minimalist 4-Casio quick-access edge tab (0 FPS / 0% CPU when hidden).
     public func toggleQuickCalculator() {
         calculatorPanelVisible.toggle()
+        _ = executeCommandJson(id: calculatorPanelVisible ? "calculadora.mostrar" : "calculadora.ocultar")
     }
 
     public func selectCasioModel(_ model: CuadernuCasioModelIPad) {
         activeCasioModel = model
+        #if CUADERNU_FFI_LINKED
+        if let h = nativeHandle {
+            _ = cu_calc_select_model(h, model.rawValue)
+        }
+        #endif
     }
 }
 
@@ -128,8 +153,7 @@ public struct EjecutarComandoCuadernuIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let session = VitralIpadUnifiedSession()
-        let response = session.executeCommandJson(id: comandoId, argsJson: argumentosJson)
+        let response = VitralIpadUnifiedSession.shared.executeCommandJson(id: comandoId, argsJson: argumentosJson)
         return .result(value: response)
     }
 }

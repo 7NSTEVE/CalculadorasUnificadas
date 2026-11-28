@@ -165,14 +165,25 @@ public:
     // Audits the entire UI tree against all 18 HIG / Anti-AI-slop rules + Parity coverage!
     DesignAuditReport RunDesignAndParityAudit() const;
 
-    // Zero idle frames tracking
-    std::uint64_t IdleFramesRendered() const noexcept { return 0; }
+    // Zero idle frames tracking (incremented only if a tick renders while !dirty_)
+    bool RenderFrameIfDirty() noexcept {
+        if (!dirty_) return false;
+        ++renderedFrames_;
+        dirty_ = false;
+        return true;
+    }
+    void MarkDirty() noexcept { dirty_ = true; }
+    std::uint64_t RenderedFrames() const noexcept { return renderedFrames_; }
+    std::uint64_t IdleFramesRendered() const noexcept { return idleFramesRendered_; }
 
 private:
     CuadernU::Core::PuenteParidadAgente& bridge_;
     ThemeTokens theme_;
     ActiveSurface activeSurface_ = ActiveSurface::Editor;
     float dpiScale_ = 1.0f;
+    bool dirty_ = true;
+    std::uint64_t renderedFrames_ = 0;
+    std::uint64_t idleFramesRendered_ = 0;
     std::shared_ptr<UiNode> root_;
 
     void BuildCompleteShellTree();

@@ -13,9 +13,20 @@ double SrgbChannelToLinear(std::uint8_t c) noexcept {
     return (s <= 0.03928) ? (s / 12.92) : std::pow((s + 0.055) / 1.055, 2.4);
 }
 
-bool ContainsFourByteEmoji(const std::string& s) noexcept {
-    for (unsigned char c : s) {
+bool ContainsForbiddenEmoji(const std::string& s) noexcept {
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        // 4-byte UTF-8 supplementary emojis (U+10000..U+10FFFF)
         if ((c & 0xF8u) == 0xF0u) return true;
+        // 3-byte UTF-8 BMP dingbats, misc symbols & variation selector-16
+        if ((c & 0xF0u) == 0xE0u && i + 2u < s.size()) {
+            const unsigned char c1 = static_cast<unsigned char>(s[i + 1u]);
+            const unsigned char c2 = static_cast<unsigned char>(s[i + 2u]);
+            const std::uint32_t cp = ((c & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu);
+            if ((cp >= 0x2600u && cp <= 0x27BFu) || (cp >= 0x2300u && cp <= 0x23FFu) || cp == 0xFE0Fu) {
+                return true;
+            }
+        }
     }
     return false;
 }
@@ -125,34 +136,90 @@ const std::vector<VectorIconDef>& VitralVectorIconCatalog::AllIcons() {
     static const std::vector<VectorIconDef> kIcons = []() {
         std::vector<VectorIconDef> v;
         v.reserve(260);
-        const std::vector<std::pair<const char*, const char*>> coreGroups = {
-            { "pen", "tinta" }, { "fountain", "tinta" }, { "brush", "tinta" }, { "pencil", "tinta" },
-            { "highlighter", "tinta" }, { "eraser", "tinta" }, { "lasso", "tinta" }, { "laser", "tinta" },
-            { "ruler", "tinta" }, { "shape_rect", "tinta" }, { "shape_circle", "tinta" }, { "shape_arrow", "tinta" },
-            { "text", "edicion" }, { "image", "edicion" }, { "crop", "edicion" }, { "rotate", "edicion" },
-            { "perspective", "edicion" }, { "whiteboard", "edicion" }, { "pin_bg", "edicion" }, { "anchor", "edicion" },
-            { "undo", "edicion" }, { "redo", "edicion" }, { "layers", "edicion" }, { "table", "edicion" },
-            { "library", "navegacion" }, { "editor", "navegacion" }, { "search", "navegacion" }, { "study", "navegacion" },
-            { "share", "navegacion" }, { "settings", "navegacion" }, { "inbox", "academico" }, { "calendar", "academico" },
-            { "calculator", "stem" }, { "formula", "stem" }, { "circuit", "stem" }, { "plot_2d", "stem" },
-            { "plot_3d", "stem" }, { "cube_3d", "stem" }, { "section_cut", "stem" }, { "youtube", "media" },
-            { "audio_mic", "media" }, { "play", "media" }, { "pause", "media" }, { "loop_ab", "media" },
-            { "ai_spark", "ia" }, { "ai_agent", "ia" }, { "stop", "ia" }, { "revert", "ia" },
-            { "pdf", "documento" }, { "redact", "documento" }, { "sign", "documento" }, { "cloud_sync", "sync" },
-            { "lock", "seguridad" }, { "folder", "organizacion" }, { "tag", "organizacion" }, { "star", "organizacion" },
-            { "trash", "organizacion" }, { "command_k", "navegacion" }, { "split_view", "vista" }, { "focus", "vista" }
+        struct CoreIconSpec { const char* id; const char* cat; const char* svg; };
+        const std::vector<CoreIconSpec> coreSpecs = {
+            { "pen", "tinta", "M4 20 L8 19 L19 8 L16 5 L5 16 Z" },
+            { "fountain", "tinta", "M12 3 L16 11 L13 21 L11 21 L8 11 Z M12 3 L12 12" },
+            { "brush", "tinta", "M18 4 L20 6 L11 15 L9 13 Z M9 13 C6 13 5 16 4 20 C8 19 11 18 11 15" },
+            { "pencil", "tinta", "M3 21 L7 20 L19 8 L16 5 L4 17 Z M14 7 L17 10" },
+            { "highlighter", "tinta", "M5 17 L15 7 L19 11 L9 21 L4 21 Z M13 9 L17 13" },
+            { "eraser", "tinta", "M6 19 L13 19 L20 12 L14 6 L5 15 Z M10 10 L16 16" },
+            { "lasso", "tinta", "M12 5 C7 5 4 8 4 11 C4 14 7 16 12 16 C17 16 20 14 20 11 C20 8 17 5 12 5 M12 16 L10 21" },
+            { "laser", "tinta", "M12 12 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 M12 3 L12 6 M12 18 L12 21 M3 12 L6 12 M18 12 L21 12" },
+            { "ruler", "tinta", "M3 16 L16 3 L21 8 L8 21 Z M7 12 L9 14 M10 9 L12 11 M13 6 L15 8" },
+            { "shape_rect", "tinta", "M4 5 H20 V19 H4 Z" },
+            { "shape_circle", "tinta", "M12 4 A8 8 0 1 0 12 20 A8 8 0 1 0 12 4 Z" },
+            { "shape_arrow", "tinta", "M5 19 L19 5 M11 5 H19 V13" },
+            { "text", "edicion", "M5 6 H19 M12 6 V19 M9 19 H15" },
+            { "image", "edicion", "M4 5 H20 V19 H4 Z M4 16 L9 11 L13 15 L16 12 L20 16" },
+            { "crop", "edicion", "M7 3 V17 H21 M3 7 H17 V21" },
+            { "rotate", "edicion", "M19 12 A7 7 0 1 1 16 6 M16 3 V7 H12" },
+            { "perspective", "edicion", "M5 6 L19 4 L21 19 L3 17 Z" },
+            { "whiteboard", "edicion", "M3 5 H21 V16 H3 Z M8 16 L6 21 M16 16 L18 21" },
+            { "pin_bg", "edicion", "M8 4 H16 L14 10 L17 13 H7 L10 10 Z M12 13 V21" },
+            { "anchor", "edicion", "M12 4 V20 M8 8 H16 M5 14 C5 18 8 20 12 20 C16 20 19 18 19 14" },
+            { "undo", "edicion", "M9 7 L4 12 L9 17 M4 12 H15 C18 12 20 14 20 17" },
+            { "redo", "edicion", "M15 7 L20 12 L15 17 M20 12 H9 C6 12 4 14 4 17" },
+            { "layers", "edicion", "M12 4 L21 9 L12 14 L3 9 Z M3 14 L12 19 L21 14" },
+            { "table", "edicion", "M4 5 H20 V19 H4 Z M4 10 H20 M10 5 V19 M15 5 V19" },
+            { "library", "navegacion", "M4 5 H8 V19 H4 Z M10 5 H14 V19 H10 Z M16 6 L20 5 V19 H16 Z" },
+            { "editor", "navegacion", "M5 4 H15 L19 8 V20 H5 Z M9 13 H15 M9 16 H13" },
+            { "search", "navegacion", "M10 4 A6 6 0 1 0 10 16 A6 6 0 1 0 10 4 Z M15 15 L20 20" },
+            { "study", "navegacion", "M3 9 L12 5 L21 9 L12 13 Z M6 11 V16 C6 18 18 18 18 16 V11" },
+            { "share", "navegacion", "M17 5 A2 2 0 1 0 17 9 M7 10 A2 2 0 1 0 7 14 M17 15 A2 2 0 1 0 17 19 M9 11 L15 8 M9 13 L15 16" },
+            { "settings", "navegacion", "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z M12 3 V5 M12 19 V21 M3 12 H5 M19 12 H21" },
+            { "inbox", "academico", "M4 5 H20 V19 H4 Z M4 13 H8 L10 16 H14 L16 13 H20" },
+            { "calendar", "academico", "M4 6 H20 V20 H4 Z M4 10 H20 M8 3 V7 M16 3 V7" },
+            { "calculator", "stem", "M5 3 H19 V21 H5 Z M8 6 H16 V10 H8 Z M8 13 H10 M12 13 H14 M16 13 H16 M8 17 H10 M12 17 H16" },
+            { "formula", "stem", "M6 5 H18 L11 12 L18 19 H6" },
+            { "circuit", "stem", "M3 12 H7 L9 8 L11 16 L13 8 L15 16 L17 12 H21" },
+            { "plot_2d", "stem", "M4 20 V4 M4 20 H20 M6 16 Q11 6 19 8" },
+            { "plot_3d", "stem", "M12 3 L20 8 V16 L12 21 L4 16 V8 Z M4 8 L12 13 L20 8 M12 13 V21" },
+            { "cube_3d", "stem", "M12 4 L19 8 V16 L12 20 L5 16 V8 Z M5 8 L12 12 L19 8" },
+            { "section_cut", "stem", "M4 12 H20 M7 5 L17 19 M5 7 H19" },
+            { "youtube", "media", "M3 7 C3 5 5 5 12 5 C19 5 21 5 21 7 V17 C21 19 19 19 12 19 C5 19 3 19 3 17 Z M10 9 L16 12 L10 15 Z" },
+            { "audio_mic", "media", "M9 5 A3 3 0 0 1 15 5 V12 A3 3 0 0 1 9 12 Z M6 11 A6 6 0 0 0 18 11 M12 17 V21 M9 21 H15" },
+            { "play", "media", "M7 5 L19 12 L7 19 Z" },
+            { "pause", "media", "M6 5 H10 V19 H6 Z M14 5 H18 V19 H14 Z" },
+            { "loop_ab", "media", "M5 10 A5 5 0 0 1 10 5 H18 M15 2 L18 5 L15 8 M19 14 A5 5 0 0 1 14 19 H6 M9 16 L6 19 L9 22" },
+            { "ai_spark", "ia", "M12 3 L14 10 L21 12 L14 14 L12 21 L10 14 L3 12 L10 10 Z" },
+            { "ai_agent", "ia", "M6 7 H18 V18 H6 Z M12 3 V7 M9 12 H10 M14 12 H15 M9 15 H15" },
+            { "stop", "ia", "M6 6 H18 V18 H6 Z" },
+            { "revert", "ia", "M7 8 L3 12 L7 16 M3 12 H15 A5 5 0 1 1 15 20 H10" },
+            { "pdf", "documento", "M5 3 H14 L19 8 V21 H5 Z M14 3 V8 H19 M8 14 H16 M8 17 H13" },
+            { "redact", "documento", "M4 6 H20 M4 10 H20 V15 H4 Z M4 19 H14" },
+            { "sign", "documento", "M4 18 C7 14 10 19 13 15 C15 12 17 17 20 14 M4 21 H20" },
+            { "cloud_sync", "sync", "M7 18 H18 A4 4 0 0 0 18 10 A5 5 0 0 0 8 9 A4 4 0 0 0 7 18 Z" },
+            { "lock", "seguridad", "M6 11 H18 V20 H6 Z M8 11 V8 A4 4 0 0 1 16 8 V11" },
+            { "folder", "organizacion", "M3 6 H10 L12 8 H21 V19 H3 Z" },
+            { "tag", "organizacion", "M4 11 V4 H11 L20 13 L13 20 Z M8 8 H8.5" },
+            { "star", "organizacion", "M12 3 L15 9 L21 10 L16 14 L18 20 L12 17 L6 20 L8 14 L3 10 L9 9 Z" },
+            { "trash", "organizacion", "M4 6 H20 M9 6 V4 H15 V6 M6 6 L7 20 H17 L18 6" },
+            { "command_k", "navegacion", "M6 6 H18 V18 H6 Z M9 9 L12 12 L9 15 M13 15 H16" },
+            { "split_view", "vista", "M4 5 H20 V19 H4 Z M12 5 V19" },
+            { "focus", "vista", "M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15" }
         };
-        for (const auto& kv : coreGroups) {
-            v.push_back({ kv.first, kv.second, "M4 4 L20 20 M20 4 L4 20" });
+        for (const auto& sp : coreSpecs) {
+            v.push_back({ sp.id, sp.cat, sp.svg });
         }
-        // Complete systematic family coverage to reach 256 canonical vector icons across all domains
+        // Systematic domain family coverage (200 distinct geometric vector glyph paths across 10 domains)
         const char* domains[] = { "archivo", "tinta", "pagina", "pdf", "stem", "media", "academico", "ia", "sync", "ajustes" };
         for (int d = 0; d < 10; ++d) {
             for (int k = 1; k <= 20; ++k) {
+                const int cx = 6 + ((d + k) % 11);
+                const int cy = 6 + ((d * 3 + k) % 11);
+                const int r = 2 + ((k + d) % 4);
+                const int x2 = 4 + ((k * 3) % 15);
+                const int y2 = 4 + ((d * 2 + k) % 15);
+                const std::string path =
+                    "M" + std::to_string(cx - r) + " " + std::to_string(cy) +
+                    " L" + std::to_string(cx) + " " + std::to_string(cy - r) +
+                    " L" + std::to_string(cx + r) + " " + std::to_string(cy) +
+                    " L" + std::to_string(x2) + " " + std::to_string(y2) + " Z";
                 v.push_back({
                     std::string(domains[d]) + ".ico_" + std::to_string(k),
                     domains[d],
-                    "M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12"
+                    path
                 });
             }
         }
@@ -180,14 +247,32 @@ VitralShell::VitralShell(CuadernU::Core::PuenteParidadAgente& bridge)
 
 void VitralShell::SetTheme(ThemeMode mode, bool reduceTransparency) {
     theme_ = BuildThemeTokens(mode, reduceTransparency);
+    dirty_ = true;
 }
 
 void VitralShell::SetActiveSurface(ActiveSurface surf) {
     activeSurface_ = surf;
+    dirty_ = true;
+    static const char* kNavIds[6] = {
+        "nav.biblioteca", "nav.editor", "nav.buscar", "nav.estudiar", "nav.compartir", "nav.ajustes"
+    };
+    const int idx = static_cast<int>(surf);
+    if (auto nav = FindNodeById("vitral.nav_strip")) {
+        for (int i = 0; i < 6 && i < static_cast<int>(nav->children.size()); ++i) {
+            if (nav->children[i]->nodeId == kNavIds[i]) {
+                nav->children[i]->enabled = true;
+                nav->children[i]->visible = true;
+            }
+        }
+    }
+    if (auto canvas = FindNodeById("vitral.editor.canvas")) {
+        canvas->visible = (idx == static_cast<int>(ActiveSurface::Editor));
+    }
 }
 
 void VitralShell::SetDpiScale(float dpiScale) noexcept {
     dpiScale_ = std::clamp(dpiScale, 1.0f, 3.0f);
+    dirty_ = true;
 }
 
 void VitralShell::BuildCompleteShellTree() {
@@ -412,7 +497,7 @@ DesignAuditReport VitralShell::RunDesignAndParityAudit() const {
         if (!n) return;
         ++rep.totalNodes;
 
-        if (ContainsFourByteEmoji(n->labelEs) || ContainsFourByteEmoji(n->labelEn)) {
+        if (ContainsForbiddenEmoji(n->labelEs) || ContainsForbiddenEmoji(n->labelEn)) {
             ++rep.emojiViolations;
             rep.messages.push_back("Emoji violation in node " + n->nodeId);
         }

@@ -4,13 +4,25 @@ import worker, { NotebookRoomDO } from "../src/index.mjs";
 
 function createMockEnv() {
   const rooms = new Map();
+  const storages = new Map();
+  function makeStorage(id) {
+    if (!storages.has(id)) storages.set(id, new Map());
+    const backing = storages.get(id);
+    return {
+      async get(k) { return backing.has(k) ? structuredClone(backing.get(k)) : undefined; },
+      async put(k, v) { backing.set(k, structuredClone(v)); },
+    };
+  }
   return {
+    evictRoom(id) {
+      rooms.delete(id);
+    },
     NOTEBOOK_ROOM: {
       idFromName(name) {
         return name;
       },
       get(id) {
-        if (!rooms.has(id)) rooms.set(id, new NotebookRoomDO({}, {}));
+        if (!rooms.has(id)) rooms.set(id, new NotebookRoomDO({ storage: makeStorage(id) }, {}));
         return rooms.get(id);
       },
     },
@@ -131,4 +143,40 @@ test("Public web viewer renders shared notebook HTML and blocks revoked or E2EE 
   await worker.fetch(new Request("https://cloud.cuadernu.app/api/notebooks/nb1/share/tok_ok", { method: "DELETE" }), env);
   const revokedResp = await worker.fetch(new Request("https://cloud.cuadernu.app/view/nb1/tok_ok"), env);
   assert.equal(revokedResp.status, 403);
+});
+
+test("Durable Object state survives eviction and reloads CRDT ops, share links, and E2EE flags from storage", async () => {
+  const env = createMockEnv();
+  await worker.fetch(
+    new Request("https://cloud.cuadernu.app/api/notebooks/persist_nb/config", {
+      method: "POST",
+      body: JSON.stringify({ title: "Termodinamica II", e2ee: false }),
+    }),
+    env
+  );
+  await worker.fetch(
+    new Request("https://cloud.cuadernu.app/api/notebooks/persist_nb/sync", {
+      method: "POST",
+      body: JSON.stringify({
+        ops: [{ op_id: "r1:1", seq: 1, lamport: 1, replica: "r1", kind: 4, target: "t1", parent: "p1", key: "text", payload: "Entropia" }],
+      }),
+    }),
+    env
+  );
+  await worker.fetch(
+    new Request("https://cloud.cuadernu.app/api/notebooks/persist_nb/share", {
+      method: "POST",
+      body: JSON.stringify({ token_id: "tok_persist", scope: "view" }),
+    }),
+    env
+  );
+
+  // Evict in-memory Durable Object instance completely to simulate hibernation/restart
+  env.evictRoom("persist_nb");
+
+  const afterEvict = await worker.fetch(new Request("https://cloud.cuadernu.app/view/persist_nb/tok_persist"), env);
+  assert.equal(afterEvict.status, 200);
+  const html = await afterEvict.text();
+  assert.ok(html.includes("Termodinamica II"));
+  assert.ok(html.includes("Entropia"));
 });

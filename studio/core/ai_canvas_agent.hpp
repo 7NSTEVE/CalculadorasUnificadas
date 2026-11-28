@@ -76,11 +76,13 @@ public:
         std::string* outErr = nullptr);
 
     void RejectAll() noexcept { staged_.clear(); }
+    const std::vector<std::uint64_t>& LastCommittedObjectIds() const noexcept { return lastCommittedObjectIds_; }
 
 private:
     std::string providerUtf8_ = "google_gemini";
     std::string modelUtf8_ = "gemini-2.5-pro";
     std::vector<StagedAiOperation> staged_;
+    std::vector<std::uint64_t> lastCommittedObjectIds_;
 };
 
 // ============================================================================

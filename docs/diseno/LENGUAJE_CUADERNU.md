@@ -16,17 +16,17 @@ CuadernU sigue los cuatro atributos rectores de producto: **precisión, simplici
 | `surface.paper` | `#FFFFFF` | `#1E2025` | `#0A0A0A` |
 | `surface.chrome_glass` | `#FFFFFF` (opacidad 0.84) | `#22252C` (opacidad 0.84) | `#000000` (opacidad 1.0) |
 | `text.primary` | `#1C1C1E` (16.4:1) | `#F2F2F7` (15.1:1) | `#FFFFFF` (21.0:1) |
-| `text.secondary` | `#52555E` (7.1:1) | `#A6ABB6` (7.6:1) | `#FFE600` (17.1:1) |
+| `text.secondary` | `#4C505A` (7.9:1) | `#AEB4C0` (8.1:1) | `#FFE600` (17.1:1) |
 | `accent.primary` | `#0B57D0` | `#5B9BFF` | `#00E5FF` |
 | `border.hairline` | `#D8DCE3` | `#343842` | `#FFFFFF` |
-| `semantic.data` | `#C85A00` | `#FF9F43` | `#FFB300` |
+| `semantic.data` | `#C85A00` | `#FF9F43` | `#FFC400` |
 | `semantic.ask` | `#6D28D9` | `#B794F4` | `#E0B0FF` |
 
 ## 3. Grilla, tipografía y radios concéntricos
 - **Grilla base:** `4 pt` (`4, 8, 12, 16, 20, 24, 32 pt`).
 - **Radios concéntricos:** contenedor `12 pt`, padding `4 pt` → control interno `8 pt`; botones secundarios `8 pt`; cápsulas reservadas únicamente a interruptores y chips de estado.
 - **Tipografía:** `Segoe UI Variable` (Windows) / `SF Pro` (iPad) para interfaz; notación matemática natural 2D vectorial (`DirectWrite` / `CoreText`) para fracciones, integrales, exponentes, matrices y letras griegas — nunca LaTeX crudo.
-- **Iconografía vectorial:** 250 iconos monocromáticos SVG/path con trazo uniforme `1.5 pt` y tapas redondeadas.
+- **Iconografía vectorial:** 260 iconos monocromáticos SVG/path con trazo uniforme `1.5 pt` y tapas redondeadas.
 
 ## 4. Arquitectura de 6 superficies (mismo diseño en Windows y iPad)
 1. **Biblioteca:** cuadrícula/lista de cuadernos, carpetas de color, jerarquía de 4 niveles, filtros de favoritos/recientes/papelera y bandeja bajo demanda **«Llegó nuevo»** (3.15).
