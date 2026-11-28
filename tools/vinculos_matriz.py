@@ -4,8 +4,18 @@
 Cada fila de la matriz (docs/matriz/matriz_987.csv) queda ligada en docs/matriz/vinculos.csv a:
   - los comandos del registro que la cumplen (studio/app_core/command_catalog_table.hpp),
   - su lugar en la ventana combinada (paleta, barra contextual, menú, Ajustes, Biblioteca),
-  - su estado real: real | simulado | motor_sin_conectar | falta | no_aplica,
+  - su estado real (ver abajo),
   - qué le falta, en una frase.
+
+Estados reales:
+  - real: aprobada en la matriz, con su ficha docs/verificaciones/<ID>.md y la revisión de otro
+    agente o del dueño (reglas 10 a 12). Nadie la marca así por leer código.
+  - conectado: el código hace el trabajo de verdad y la persona llega a él desde la ventana actual
+    (barra, menú, Ctrl+K o atajo). Sin capturas ni revisión todavía: NO es «implementado».
+  - simulado: dice hacer algo que no hace (regla 14).
+  - motor_sin_conectar: el código existe, pero la ventana no lo usa (solo pruebas o MCP).
+  - falta: no existe todavía.
+  - no_aplica: fuera del alcance, con su razón (la matriz también la marca «No aplica»).
 
 Las filas con revision=revisada las llenó una persona o un agente leyendo el código y nunca se
 sobrescriben. Para las demás (revision=propuesta) el script deja candidatos calculados por
@@ -38,7 +48,16 @@ EXPERIMENTAL = ROOT / "studio" / "app" / "studio_funciones_experimentales.hpp"
 
 COLUMNS = ["id", "dominio", "aplicacion", "caracteristica", "estado_matriz", "revision", "comandos",
            "lugar", "estado_real", "que_falta", "candidatos", "lugar_propuesto", "nota_27nov"]
-REAL_STATES = ("real", "simulado", "motor_sin_conectar", "falta", "no_aplica")
+REAL_STATES = ("real", "conectado", "simulado", "motor_sin_conectar", "falta", "no_aplica")
+UI_REGISTRY = ROOT / "studio" / "app_core" / "ui_registry.cpp"
+APP_DIR = ROOT / "studio" / "app"
+FICHAS = ROOT / "docs" / "verificaciones"
+# Lugares de la ventana combinada (maqueta «Dónde vive cada función»): paleta, lo que aparece según
+# lo que haces, menús, Biblioteca y Ajustes, más la barra superior, la barra lateral y los paneles.
+# Ctrl+K llega a todo, pero no cuenta como lugar. «ipad.» es lo que solo existe en el iPad.
+PLACE_PREFIXES = ("paleta", "contextual.", "menu.archivo", "menu.edicion", "menu.insertar", "menu.pagina",
+                  "menu.ver", "menu.estudio", "menu.ayuda", "barra.superior", "barra.lateral", "barra.grabar",
+                  "panel.", "biblioteca", "ajustes", "ipad.")
 
 # Where each area lives in the combined window by default (only a proposal for the reviewer).
 DEFAULT_PLACE = {
@@ -160,6 +179,28 @@ def load_catalog() -> dict[str, dict]:
     return cmds
 
 
+def reachable_from_window(cmds: dict[str, dict]) -> set[str]:
+    """Comandos a los que la persona llega desde la ventana actual de Windows.
+
+    - Todo comando con id legado y no experimental: sale en Ctrl+K y ExecuteToolbarCommand lo
+      ejecuta (con su caso propio o, desde el 28-nov, por la red de seguridad del registro).
+    - Los comandos nuevos (sin id legado) solo si el árbol de interfaz (ui_registry.cpp) los pone en
+      un menú o la ventana los llama por su nombre (Ejecutar("...")). Los demás solo existen por MCP.
+    """
+    out = {c["id"] for c in cmds.values() if c["legacy"] not in ("0", "") and not c["experimental"]}
+    ui = UI_REGISTRY.read_text(encoding="utf-8", errors="replace") if UI_REGISTRY.is_file() else ""
+    named = set(re.findall(r'"([a-z0-9_]+\.[a-z0-9_.]+)"', ui))
+    for p in APP_DIR.glob("*.cpp"):
+        named |= set(re.findall(r'Ejecutar\(\s*"([a-z0-9_.]+)"', p.read_text(encoding="utf-8", errors="replace")))
+    out |= {cid for cid in named if cid in cmds and not cmds[cid]["experimental"]}
+    return out
+
+
+def is_approved(matrix_row: dict) -> bool:
+    return ((matrix_row.get("estado_implementacion") or "").strip() == "Implementado completamente"
+            or (matrix_row.get("verificacion_independiente") or "").strip() == "Verificado por otro agente")
+
+
 def load_matrix() -> list[dict]:
     return list(csv.DictReader(open(MATRIX, encoding="utf-8", newline="")))
 
@@ -231,6 +272,7 @@ def cmd_proponer(_args) -> int:
 
 def cmd_validar(_args) -> int:
     cmds = load_catalog()
+    reachable = reachable_from_window(cmds)
     matrix = {m["id"]: m for m in load_matrix()}
     table = load_table()
     errors: list[str] = []
@@ -256,13 +298,26 @@ def cmd_validar(_args) -> int:
         unknown = [c for c in ids if c not in cmds]
         if unknown:
             errors.append(f"{rid}: comandos que no existen en el catálogo: {', '.join(unknown)}")
-        if est == "real":
+        if est in ("real", "conectado"):
             if not ids:
-                errors.append(f"{rid}: «real» sin comando")
+                errors.append(f"{rid}: «{est}» sin comando")
             if any(cmds.get(c, {}).get("experimental") for c in ids):
-                errors.append(f"{rid}: «real» con un comando experimental")
+                errors.append(f"{rid}: «{est}» con un comando experimental")
+            if ids and not any(c in reachable for c in ids):
+                errors.append(f"{rid}: «{est}» pero ningún comando se alcanza desde la ventana "
+                              f"(solo por MCP): es «motor_sin_conectar»")
+        if est == "real":
+            if not is_approved(matrix.get(rid, {})):
+                errors.append(f"{rid}: «real» exige la fila aprobada en la matriz (reglas 10 y 11)")
+            if not (FICHAS / f"{rid}.md").is_file():
+                errors.append(f"{rid}: «real» exige su ficha {FICHAS.relative_to(ROOT).as_posix()}/{rid}.md (regla 12)")
+        if est in ("simulado", "motor_sin_conectar") and is_approved(matrix.get(rid, {})):
+            errors.append(f"{rid}: «{est}» no puede estar aprobada en la matriz")
         if est not in ("falta", "no_aplica") and not r.get("lugar"):
             errors.append(f"{rid}: sin lugar en la ventana combinada")
+        lugar = r.get("lugar", "")
+        if lugar and not lugar.startswith(PLACE_PREFIXES):
+            errors.append(f"{rid}: lugar «{lugar}» fuera del vocabulario ({', '.join(PLACE_PREFIXES)})")
         if est != "real" and not r.get("que_falta"):
             errors.append(f"{rid}: falta decir qué le falta")
         if est == "no_aplica" and matrix.get(rid, {}).get("estado_implementacion") != "No aplica":
