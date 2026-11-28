@@ -300,8 +300,10 @@ final class EmuladorCalculadora: ObservableObject {
 
     /// Teclea de forma síncrona y determinista (pruebas y capturas): cada tecla se pulsa, se
     /// mantiene `msPulsada` de tiempo emulado y se suelta con otra pausa de `msSuelta`, para que el
-    /// firmware vea cada pulsación por separado. No toca el reloj de la vista ni el historial.
-    func teclearDeterminista(_ codigos: [UInt8], msPulsada: UInt32 = 150, msSuelta: UInt32 = 150) {
+    /// firmware vea cada pulsación por separado. Por defecto usa los mismos tiempos que `teclear`
+    /// (250 ms pulsada y 400 ms de pausa): con 150 y 150 la fx-570VN PLUS perdía el × y el =.
+    /// No toca el reloj de la vista ni el historial.
+    func teclearDeterminista(_ codigos: [UInt8], msPulsada: UInt32 = 250, msSuelta: UInt32 = 400) {
         guard let emulador, !codigos.isEmpty else { return }
         if teclaPulsada != nil { soltarDeVerdad() }
         for codigo in codigos {
