@@ -4,6 +4,7 @@
 #include <zlib.h>
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cctype>
 #include <cmath>
 #include <cstdio>

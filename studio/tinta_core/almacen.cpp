@@ -1,5 +1,7 @@
 #include "almacen.h"
 #include "archivo.h"
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <chrono>
