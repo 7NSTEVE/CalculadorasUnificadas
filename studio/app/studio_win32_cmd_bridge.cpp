@@ -563,18 +563,9 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
         st->statusBannerUtf8 = "Capa activa: " + layerName;
         break;
     }
-    case CMD_LAYER_NEXT: {
-        const auto& layers = st->doc.Layers();
-        if (layers.empty()) break;
-        std::size_t idx = 0;
-        for (std::size_t i = 0; i < layers.size(); ++i) {
-            if (layers[i].id == st->doc.ActiveLayerId()) { idx = (i + 1) % layers.size(); break; }
-        }
-        st->cmdStack.Execute(st->doc, std::make_unique<SetActiveLayerCommand>(layers[idx].id));
-        st->statusBannerUtf8 = "Capa activa: " + layers[idx].nameUtf8 +
-            (layers[idx].visible ? " [Vis]" : " [Oculta]") + (layers[idx].locked ? " [Bloq]" : "");
+    case CMD_LAYER_NEXT:
+        RunSharedRegistryCommand(st, id);
         break;
-    }
     case CMD_LAYER_TOGGLE_VIS: {
         const LayerModel* cur = st->doc.FindLayer(st->doc.ActiveLayerId());
         if (!cur) break;
@@ -785,17 +776,9 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
         break;
     }
     case CMD_TOGGLE_STAB:
-        if (st->penStabilization < 0.25) st->penStabilization = 0.45;
-        else if (st->penStabilization < 0.70) st->penStabilization = 0.85;
-        else st->penStabilization = 0.15;
-        st->statusBannerUtf8 = "Estabilizaci\xC3\xB3n de tinta: " + std::to_string(static_cast<int>(std::lround(st->penStabilization * 100.0))) + "%";
-        break;
     case CMD_PRESENTER_MODE:
-        st->presenterMode = !st->presenterMode;
-        if (st->presenterMode) st->activeTool = ToolKind::Laser;
-        st->statusBannerUtf8 = st->presenterMode
-            ? "Modo Presentador + Puntero L\xC3\xA1ser ACTIVADO"
-            : "Modo Presentador desactivado";
+        // Paso 1 (28-nov): la ventana usa el registro único, igual que MCP y los agentes.
+        RunSharedRegistryCommand(st, id);
         break;
     case CMD_ADD_PLOT_3D: {
         std::wstring exprW = L"sin(x^2 + y^2)";
@@ -941,17 +924,7 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
             : "Regla graduada oculta";
         break;
     case CMD_CYCLE_ERASER_FILTER:
-        if (st->eraserFilterMode == EraserFilterMode::All) {
-            st->eraserFilterMode = EraserFilterMode::HighlighterOnly;
-            st->statusBannerUtf8 = "Borrador Selectivo: SOLO RESALTADOR (protege tinta y f\xC3\xB3rmulas)";
-        } else if (st->eraserFilterMode == EraserFilterMode::HighlighterOnly) {
-            st->eraserFilterMode = EraserFilterMode::InkOnly;
-            st->statusBannerUtf8 = "Borrador Selectivo: SOLO TINTA";
-        } else {
-            st->eraserFilterMode = EraserFilterMode::All;
-            st->statusBannerUtf8 = "Borrador Selectivo: TODO";
-        }
-        st->activeTool = ToolKind::Eraser;
+        RunSharedRegistryCommand(st, id);
         break;
     case CMD_CLEAR_HIGHLIGHTS:
         AppActions::ClearItemsByFilterAction(
@@ -1710,21 +1683,11 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
         break;
     }
     case CMD_TOGGLE_PARTIAL_ERASER:
-        st->eraserActionMode = (st->eraserActionMode == EraserActionMode::WholeStroke)
-            ? EraserActionMode::PartialPixel : EraserActionMode::WholeStroke;
-        st->activeTool = ToolKind::Eraser;
-        st->statusBannerUtf8 = (st->eraserActionMode == EraserActionMode::PartialPixel)
-            ? "Borrador de Precisi\xC3\xB3n / P\xC3\xADxel activo (divide trazos)"
-            : "Borrador de Trazo Completo activo";
+        RunSharedRegistryCommand(st, id);
         break;
-    case CMD_CYCLE_PEN_STYLE: {
-        const int next = (static_cast<int>(st->penStyle) + 1) % 4;
-        st->penStyle = static_cast<InkPenStyle>(next);
-        static const char* kStyleNames[4] = { "Bol\xC3\xADgrafo", "Pluma Fuente", "Pincel Caligr\xC3\xA1""fico", "L\xC3\xA1piz Grafito" };
-        st->activeTool = ToolKind::Pen;
-        st->statusBannerUtf8 = std::string("Estilo de l\xC3\xA1piz: ") + kStyleNames[next];
+    case CMD_CYCLE_PEN_STYLE:
+        RunSharedRegistryCommand(st, id);
         break;
-    }
     case CMD_CUSTOM_INK_COLOR: {
         static COLORREF customPalette[16] = {
             RGB(26,115,232), RGB(220,38,38), RGB(21,128,61), RGB(245,158,11),

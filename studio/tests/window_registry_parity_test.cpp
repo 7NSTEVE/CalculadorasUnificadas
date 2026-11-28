@@ -95,9 +95,8 @@ const std::set<std::string> kDiferenciasConocidas = {
     "estudio.study_formula_glossary", "calculadora.insertar_tarjeta", "general.cycle_db_view",
     // Pestañas: el registro abre una pestaña nueva; la ventana cambia el documento de la actual.
     "cuaderno.new_tab", "cuaderno.quick_note",
-    // La ventana además cambia de herramienta, de vista o de cámara.
-    "tinta.toggle_partial_eraser", "tinta.cycle_eraser_filter", "vista.presenter_mode", "vista.modo_lienzo",
-    "vista.zoom_restablecer", "tinta.toggle_stab", "capas.next", "vista.theme_selector",
+    // En la ventana «Tema» abre el panel de Apariencia para elegir; en el registro cambia el tema.
+    "vista.theme_selector",
 };
 
 // Campos comparables del estado (SesionDocumento::DescribirEstadoJson).
@@ -228,8 +227,19 @@ int main(int argc, char** argv) {
             std::cerr << "[DIF] " << c.id << ": la ventana no respondió (¿abrió un diálogo?)\n";
             continue;
         }
-        const auto cw = Cambios(wAntes, wDespues);
-        const auto ch = Cambios(hAntes, hDespues);
+        auto cw = Cambios(wAntes, wDespues);
+        auto ch = Cambios(hAntes, hDespues);
+        // La cámara solo cuenta en las órdenes de zoom: al cambiar de modo o abrir algo la ventana
+        // encuadra la página porque conoce el tamaño de la vista, y eso no es una diferencia de función.
+        // En «Zoom 100 %» importa el valor final, no desde dónde se llega.
+        const bool esZoom = (c.legacyCmdId == CMD_ZOOM_IN || c.legacyCmdId == CMD_ZOOM_OUT || c.legacyCmdId == CMD_ZOOM_RESET);
+        const json zw = Campo(wDespues, "/camara/zoom");
+        const json zh = Campo(hDespues, "/camara/zoom");
+        const bool mismoZoomFinal = zw.is_number() && zh.is_number() && std::fabs(zw.get<double>() - zh.get<double>()) < 1e-6;
+        if (!esZoom || (c.legacyCmdId == CMD_ZOOM_RESET && mismoZoomFinal)) {
+            cw.erase("/camara/zoom");
+            ch.erase("/camara/zoom");
+        }
         if (cw != ch) {
             diferencias.insert(c.id);
             std::cerr << "[DIF] " << c.id << "\n      ventana:  " << Describir(cw) << "\n      registro: " << Describir(ch) << "\n";

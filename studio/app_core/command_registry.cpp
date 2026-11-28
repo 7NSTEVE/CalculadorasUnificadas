@@ -1585,13 +1585,21 @@ ResultadoComando ExecuteHeadlessByDescriptor(
     case CMD_PEN_OPACITY_50:   s.penOpacity = 0.50; return MakeOk(desc, "Opacidad 50%");
     case CMD_PEN_OPACITY_30:   s.penOpacity = 0.30; return MakeOk(desc, "Opacidad 30%");
     case CMD_CYCLE_PEN_STYLE: {
+        // Elegir un estilo de pluma deja la pluma en la mano (igual en la ventana, MCP y agentes).
         const int next = (static_cast<int>(s.penStyle) + 1) % 4;
         s.penStyle = static_cast<InkPenStyle>(next);
-        return MakeOk(desc, "Estilo de lapiz cambiado", { { "estilo", next } });
+        s.herramientaActiva = HerramientaActiva::Lapiz;
+        static const char* kNombres[4] = { "Bol\xC3\xADgrafo", "Pluma fuente", "Pincel", "L\xC3\xA1piz de grafito" };
+        return MakeOk(desc, std::string("Pluma: ") + kNombres[next], { { "estilo", next } });
     }
-    case CMD_TOGGLE_STAB:
-        s.penStabilization = (s.penStabilization > 0.1) ? 0.0 : 0.65;
-        return MakeOk(desc, "Estabilizacion alternada", { { "estabilizacion", s.penStabilization } });
+    case CMD_TOGGLE_STAB: {
+        // Tres niveles: 15 %, 45 % y 85 % (los que siempre tuvo la ventana).
+        if (s.penStabilization < 0.25) s.penStabilization = 0.45;
+        else if (s.penStabilization < 0.70) s.penStabilization = 0.85;
+        else s.penStabilization = 0.15;
+        return MakeOk(desc, "Estabilizaci\xC3\xB3n de tinta: " + std::to_string(static_cast<int>(std::lround(s.penStabilization * 100.0))) + " %",
+                      { { "estabilizacion", s.penStabilization } });
+    }
     case CMD_TOGGLE_SNAP:
         s.snapShapes = !s.snapShapes;
         s.uiPrefs.snapShapesEnabled = s.snapShapes;
@@ -1607,12 +1615,21 @@ ResultadoComando ExecuteHeadlessByDescriptor(
     case CMD_TOGGLE_SNAP_GRID:
         s.snapToGrid = !s.snapToGrid;
         return MakeOk(desc, "Ajuste a cuadricula alternado", { { "activo", s.snapToGrid } });
-    case CMD_TOGGLE_PARTIAL_ERASER:
+    case CMD_TOGGLE_PARTIAL_ERASER: {
+        // Las opciones del borrador dejan el borrador en la mano.
         s.eraserActionMode = (s.eraserActionMode == EraserActionMode::PartialPixel) ? EraserActionMode::WholeStroke : EraserActionMode::PartialPixel;
-        return MakeOk(desc, "Modo de borrador alternado", { { "parcial", s.eraserActionMode == EraserActionMode::PartialPixel } });
-    case CMD_CYCLE_ERASER_FILTER:
-        s.eraserFilterMode = static_cast<EraserFilterMode>((static_cast<int>(s.eraserFilterMode) + 1) % 4);
-        return MakeOk(desc, "Filtro de borrador cambiado", { { "filtro", static_cast<int>(s.eraserFilterMode) } });
+        s.herramientaActiva = HerramientaActiva::Borrador;
+        const bool parcial = (s.eraserActionMode == EraserActionMode::PartialPixel);
+        return MakeOk(desc, parcial ? "Borrador de precisi\xC3\xB3n: corta los trazos" : "Borrador de trazo completo",
+                      { { "parcial", parcial } });
+    }
+    case CMD_CYCLE_ERASER_FILTER: {
+        const int next = (static_cast<int>(s.eraserFilterMode) + 1) % 4;
+        s.eraserFilterMode = static_cast<EraserFilterMode>(next);
+        s.herramientaActiva = HerramientaActiva::Borrador;
+        static const char* kNombres[4] = { "borra todo", "solo resaltador (protege tinta y f\xC3\xB3rmulas)", "solo tinta", "solo figuras" };
+        return MakeOk(desc, std::string("Borrador: ") + kNombres[next], { { "filtro", next } });
+    }
     case CMD_STYLUS_DOUBLE_TAP_ERASER:
         s.herramientaActiva = (s.herramientaActiva == HerramientaActiva::Borrador) ? HerramientaActiva::Lapiz : HerramientaActiva::Borrador;
         return MakeOk(desc, "Alternado lapiz/borrador", { { "herramienta", HerramientaActivaToString(s.herramientaActiva) } });
@@ -1728,7 +1745,10 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             const std::uint64_t nextId = layers[(idx + 1u) % layers.size()].id;
             s.cmdStack.Execute(s.doc, std::make_unique<SetActiveLayerCommand>(nextId));
         }
-        return MakeOk(desc, "Capa activa cambiada", { { "active_layer_id", s.doc.ActiveLayerId() } });
+        const auto* activa = s.doc.FindLayer(s.doc.ActiveLayerId());
+        const std::string nombre = activa ? activa->nameUtf8 : std::string{};
+        return MakeOk(desc, layers.size() > 1u ? ("Capa activa: " + nombre) : ("Solo hay una capa: " + nombre),
+                      { { "active_layer_id", s.doc.ActiveLayerId() } });
     }
     case CMD_LAYER_TOGGLE_VIS: {
         const auto* cur = s.doc.FindLayer(s.doc.ActiveLayerId());
@@ -1768,7 +1788,12 @@ ResultadoComando ExecuteHeadlessByDescriptor(
     case CMD_TOGGLE_APPEARANCE:    s.paneles.popoverAparienciaAbierto = !s.paneles.popoverAparienciaAbierto; return MakeOk(desc, "Panel de apariencia alternado");
     case CMD_TOGGLE_MINIMAP:       s.paneles.minimapaVisible = !s.paneles.minimapaVisible; return MakeOk(desc, "Minimapa alternado", { { "visible", s.paneles.minimapaVisible } });
     case CMD_FOCUS_MODE:           s.paneles.modoConcentracion = !s.paneles.modoConcentracion; return MakeOk(desc, "Modo concentracion alternado", { { "activo", s.paneles.modoConcentracion } });
-    case CMD_PRESENTER_MODE:       s.paneles.modoPresentador = !s.paneles.modoPresentador; return MakeOk(desc, "Modo presentador alternado", { { "activo", s.paneles.modoPresentador } });
+    case CMD_PRESENTER_MODE:
+        // Al presentar se toma el puntero láser, como siempre hizo la ventana.
+        s.paneles.modoPresentador = !s.paneles.modoPresentador;
+        if (s.paneles.modoPresentador) s.herramientaActiva = HerramientaActiva::Laser;
+        return MakeOk(desc, s.paneles.modoPresentador ? "Modo presentador con puntero l\xC3\xA1ser" : "Modo presentador desactivado",
+                      { { "activo", s.paneles.modoPresentador } });
     case CMD_TOGGLE_SPREAD:        s.doc.SetDoublePageSpread(!s.doc.DoublePageSpread()); return MakeOk(desc, "Vista doble pagina alternada", { { "doble_pagina", s.doc.DoublePageSpread() } });
     case CMD_TOGGLE_SPLIT_VIEW:    s.paneles.vistaDividida = !s.paneles.vistaDividida; s.paneles.vistaDivididaVertical = false; return MakeOk(desc, "Vista dividida horizontal alternada", { { "activa", s.paneles.vistaDividida } });
     case CMD_TOGGLE_SPLIT_VERTICAL:s.paneles.vistaDividida = !s.paneles.vistaDividida; s.paneles.vistaDivididaVertical = true; return MakeOk(desc, "Vista dividida vertical alternada", { { "activa", s.paneles.vistaDividida } });
