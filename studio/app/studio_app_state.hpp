@@ -35,6 +35,8 @@
 #include "../../ui_glass/hig_dialog_theme.hpp"
 
 #include "../app_core/agent_parity_bridge.hpp"
+#include "../engine/ui/vitral_ui_kit.hpp"
+#include "../engine/ui/vitral_uia_provider.hpp"
 
 #include "canvas_manipulation.hpp"
 #include "projector_window.hpp"
@@ -209,6 +211,8 @@ struct InspectorHitBtn {
 struct StudioAppState {
     // Nucleo sin ventana + 3 registros unicos de Fase 1 (Paridad Persona-Agente)
     CuadernU::Core::PuenteParidadAgente parity;
+    // Arbol declarativo Vitral UI Kit + proveedor Windows UIA (Fase 5)
+    std::unique_ptr<Vitral::Ui::VitralShell> vitralShell;
 
     HWND hwndMain = nullptr;
     HWND hwndViewport = nullptr;

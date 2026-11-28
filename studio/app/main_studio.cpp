@@ -262,6 +262,20 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st->renderer.AttachHwnd(st->hwndViewport, 800, 500);
         LoadStudioProfileAtStartup(st);
         RebuildScaledUiFonts(st);
+        st->vitralShell = std::make_unique<Vitral::Ui::VitralShell>(st->parity);
+        if (st->vitralShell) {
+            const auto vMode = st->glassSettings.IsHighContrast()
+                ? Vitral::Ui::ThemeMode::AltoContrasteAAA
+                : (st->glassSettings.IsDark() ? Vitral::Ui::ThemeMode::OscuroCalibrado : Vitral::Ui::ThemeMode::PorcelanaClaro);
+            st->vitralShell->SetTheme(vMode, st->glassSettings.reduceTransparency);
+            st->vitralShell->SetDpiScale(static_cast<float>(st->currentDpi) / 96.0f);
+            RECT crc{};
+            GetClientRect(hwnd, &crc);
+            const float dpiS = static_cast<float>((std::max)(96u, st->currentDpi)) / 96.0f;
+            st->vitralShell->Layout(
+                (std::max)(640.0f, static_cast<float>(crc.right - crc.left) / dpiS),
+                (std::max)(400.0f, static_cast<float>(crc.bottom - crc.top) / dpiS));
+        }
         DragAcceptFiles(hwnd, TRUE);
         StartCasioInboxWatcher(st); // Sleeping Win32 directory notification watcher (0.0% idle CPU; zero polling!)
         SyncDynamicTimers(st);
@@ -312,6 +326,36 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             KeepInactiveTabsAsDrafts(st);
         }
         return TRUE;
+    case WM_GETOBJECT: {
+        if (st && st->vitralShell && st->vitralShell->Root() && static_cast<LONG>(lp) == UiaRootObjectId) {
+            auto* rootProv = new Vitral::Ui::VitralUiaNodeProvider(st->vitralShell.get(), st->vitralShell->Root(), hwnd, nullptr);
+            const LRESULT lr = UiaReturnRawElementProvider(hwnd, wp, lp, static_cast<IRawElementProviderSimple*>(rootProv));
+            rootProv->Release();
+            return lr;
+        }
+        break;
+    }
+    case WM_SYSKEYDOWN: {
+        if (st && ((GetKeyState(VK_MENU) & 0x8000) != 0)) {
+            const auto actor = CuadernU::Core::IdentidadAgente::UsuarioLocal(true);
+            CuadernU::Core::ContextoComando ctx{ st->parity.Sesion(), &st->parity.Ajustes(), actor };
+            if (wp == 'C') {
+                const auto res = st->parity.Comandos().Ejecutar("calculadora.alternar", ctx, nlohmann::json::object());
+                st->statusBannerUtf8 = res.mensaje;
+                InvalidateStatusOnly(st);
+                return 0;
+            }
+            if (wp >= '1' && wp <= '4') {
+                static const char* kModels[4] = { "fx-570LA X", "fx-570VN PLUS", "fx-CG50", "fx-991CW" };
+                const auto res = st->parity.Comandos().Ejecutar("calculadora.elegir_modelo", ctx,
+                    nlohmann::json{ { "modelo", kModels[wp - '1'] } });
+                st->statusBannerUtf8 = res.mensaje;
+                InvalidateStatusOnly(st);
+                return 0;
+            }
+        }
+        break;
+    }
     case WM_SIZE:
         if (st) {
             if (wp == SIZE_MINIMIZED) {
@@ -335,12 +379,24 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SyncDynamicTimers(st);
             }
             LayoutMainChildren(st);
+            if (st->vitralShell) {
+                const float dpiS = static_cast<float>((std::max)(96u, st->currentDpi)) / 96.0f;
+                st->vitralShell->Layout(
+                    (std::max)(640.0f, static_cast<float>(LOWORD(lp)) / dpiS),
+                    (std::max)(400.0f, static_cast<float>(HIWORD(lp)) / dpiS));
+            }
         }
         return 0;
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
         if (st) {
             UiGlass::ApplyWindowsNativeMicaBackdrop(hwnd, st->glassSettings.IsDark(), st->glassSettings.reduceTransparency);
+            if (st->vitralShell) {
+                const auto vMode = st->glassSettings.IsHighContrast()
+                    ? Vitral::Ui::ThemeMode::AltoContrasteAAA
+                    : (st->glassSettings.IsDark() ? Vitral::Ui::ThemeMode::OscuroCalibrado : Vitral::Ui::ThemeMode::PorcelanaClaro);
+                st->vitralShell->SetTheme(vMode, st->glassSettings.reduceTransparency);
+            }
             InvalidateViews(st);
         }
         return 0;
@@ -351,6 +407,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             st->currentDpi = newDpi;
             st->dpiCycleTransitions++;
             RebuildScaledUiFonts(st);
+            if (st->vitralShell) st->vitralShell->SetDpiScale(static_cast<float>(newDpi) / 96.0f);
         }
         const RECT* suggested = reinterpret_cast<const RECT*>(lp);
         if (suggested) {

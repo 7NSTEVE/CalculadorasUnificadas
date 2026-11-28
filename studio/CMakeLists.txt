@@ -155,20 +155,8 @@ target_link_libraries(DocumentCore PUBLIC
     psapi
 )
 
-# Optional static Microsoft Edge WebView2 SDK (lazy-loaded on demand only for HtmlEmbed blocks)
-set(_WV2_CANDIDATES
-    "$ENV{USERPROFILE}/.nuget/packages/microsoft.web.webview2/1.0.3179.45/build/native"
-    "$ENV{USERPROFILE}/.nuget/packages/microsoft.web.webview2/1.0.2903.40/build/native"
-)
-foreach(_wv2_dir IN LISTS _WV2_CANDIDATES)
-    if(EXISTS "${_wv2_dir}/include/WebView2.h" AND EXISTS "${_wv2_dir}/x64/WebView2LoaderStatic.lib")
-        target_include_directories(DocumentCore PRIVATE "${_wv2_dir}/include")
-        target_link_libraries(DocumentCore PUBLIC "${_wv2_dir}/x64/WebView2LoaderStatic.lib")
-        target_compile_definitions(DocumentCore PUBLIC DOC_STUDIO_HAS_WEBVIEW2=1)
-        message(STATUS "CuadernU: Static Microsoft Edge WebView2 enabled from ${_wv2_dir}")
-        break()
-    endif()
-endforeach()
+# Zero-WebView architecture (Phase 5): WebView2LoaderStatic.lib is completely retired.
+# All 3D physics scenes, YouTube playback, HTML preview cards, and UI run 100% natively via Vitral.
 
 set(ACADEMIC_ENABLE_HORARIOS_TEC ON CACHE BOOL "" FORCE)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../academic/CMakeLists.txt")
@@ -239,6 +227,22 @@ target_link_libraries(CuadernuMcp PUBLIC
     psapi
 )
 
+# Fase 5: Motor visual nativo Vitral UI Kit + Windows UI Automation (UIA) enlazado en CuadernU.exe
+add_library(CuadernuVitralUi STATIC
+    engine/ui/vitral_ui_kit.cpp
+    engine/ui/vitral_uia_provider.cpp
+)
+target_compile_definitions(CuadernuVitralUi PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(CuadernuVitralUi PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CuadernuVitralUi PUBLIC
+    CuadernuAppCore
+    DocumentCore
+    CuadernuTecIntegration
+    uiautomationcore
+)
+
 set(CUADERNU_APP_SOURCES
     app/main_studio.cpp
     app/studio_win32_ui_builder.cpp
@@ -262,6 +266,7 @@ endif()
 target_link_libraries(CuadernU PRIVATE
     DocumentCore
     CuadernuAppCore
+    CuadernuVitralUi
     CuadernuTecIntegration
     CuadernuMcp
     academic_tec_digital
@@ -271,6 +276,7 @@ target_link_libraries(CuadernU PRIVATE
     comctl32
     gdiplus
     dwmapi
+    uiautomationcore
 )
 
 # Produce DocumentStudio.exe compatibility alias alongside official CuadernU.exe
@@ -641,22 +647,7 @@ endif()
 target_link_libraries(Vitral3DPhysicsAndPlotsTest PRIVATE DocumentCore tinta_nucleo)
 add_test(NAME Vitral3DPhysicsAndPlotsTest COMMAND Vitral3DPhysicsAndPlotsTest)
 
-# Fase 5: Rediseño completo sobre motor Vitral UI + Windows UI Automation (UIA) + auditoria de diseño
-add_library(CuadernuVitralUi STATIC
-    engine/ui/vitral_ui_kit.cpp
-    engine/ui/vitral_uia_provider.cpp
-)
-target_compile_definitions(CuadernuVitralUi PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
-if(MSVC)
-    target_compile_options(CuadernuVitralUi PRIVATE /W4 /utf-8 /EHsc)
-endif()
-target_link_libraries(CuadernuVitralUi PUBLIC
-    CuadernuAppCore
-    DocumentCore
-    CuadernuTecIntegration
-    uiautomationcore
-)
-
+# Fase 5: Prueba de paridad UIA y auditoria de diseño Vitral UI Kit (biblioteca declarada arriba antes de CuadernU)
 add_executable(UiaParityAndVitralDesignTest tests/uia_parity_and_vitral_design_test.cpp)
 target_compile_definitions(UiaParityAndVitralDesignTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
 if(MSVC)
@@ -664,6 +655,18 @@ if(MSVC)
 endif()
 target_link_libraries(UiaParityAndVitralDesignTest PRIVATE CuadernuVitralUi CuadernuAppCore DocumentCore CuadernuTecIntegration tinta_nucleo uiautomationcore)
 add_test(NAME UiaParityAndVitralDesignTest COMMAND UiaParityAndVitralDesignTest)
+
+add_executable(ZeroWebViewAndLiveUiaTest
+    tests/zero_webview_and_live_uia_test.cpp
+    app/studio_tutor_panel.cpp
+)
+target_compile_definitions(ZeroWebViewAndLiveUiaTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(ZeroWebViewAndLiveUiaTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(ZeroWebViewAndLiveUiaTest PRIVATE CuadernuVitralUi CuadernuAppCore DocumentCore CuadernuTecIntegration tinta_nucleo uiautomationcore gdiplus dwmapi)
+add_dependencies(ZeroWebViewAndLiveUiaTest CuadernU)
+add_test(NAME ZeroWebViewAndLiveUiaTest COMMAND ZeroWebViewAndLiveUiaTest "$<TARGET_FILE:CuadernU>")
 
 # Fase 6: Puente multiplataforma C ABI FFI para iPadOS/Metal + App Intents
 add_library(CuadernuIpadBridge STATIC

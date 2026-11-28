@@ -481,72 +481,37 @@ int main(int argc, char** argv) {
     }
 
     // =========================================================================
-    // 5. LAZY WEBVIEW2 HTML EMBED (ZERO STARTUP + SNAPSHOT + TRYSUSPEND + .cudoc)
+    // 5. ZERO-WEBVIEW NATIVE HTML CARD SNAPSHOT RENDERER + .cudoc ROUNDTRIP
     // =========================================================================
     {
         WebView2HtmlHost host;
         Check(!host.IsEnvironmentInitialized() && host.ActiveBlockCount() == 0,
-              "WebView2HtmlHost has ZERO startup initialization cost");
+              "Native HTML host has ZERO Chromium/WebView2 startup cost");
         std::string wv2Ver;
         const bool hasRuntime = WebView2HtmlHost::IsWebView2RuntimeInstalled(&wv2Ver);
-        Check(hasRuntime && !wv2Ver.empty(), "Microsoft Edge WebView2 Runtime detected on Windows");
+        Check(!hasRuntime && wv2Ver.find("cero_webview") != std::string::npos,
+              "WebView2 is completely retired and unlinked from CuadernU (Zero-WebView architecture)");
 
         std::vector<std::uint8_t> capturedSnapPng;
-        if (hasRuntime) {
-            WNDCLASSEXW wc{};
-            wc.cbSize = sizeof(wc);
-            wc.lpfnWndProc = DefWindowProcW;
-            wc.hInstance = GetModuleHandleW(nullptr);
-            wc.lpszClassName = L"CuadernU_Wv2TestHostWnd";
-            RegisterClassExW(&wc);
-            HWND hTestWnd = CreateWindowExW(0, wc.lpszClassName, L"WV2Test", WS_POPUP,
-                -2000, -2000, 320, 220, nullptr, nullptr, wc.hInstance, nullptr);
-            if (hTestWnd) {
-                bool readyFlag = false;
-                bool snapDone = false;
-                const std::string testHtml =
-                    "<!DOCTYPE html><html><body style='margin:0;background:#1d4ed8;color:#fff;font-family:Segoe UI;padding:18px'>"
-                    "<h2 id='st'>CuadernU HTML5 Animado</h2><svg width='120' height='40'><circle cx='30' cy='20' r='14' fill='#38bdf8'/></svg>"
-                    "<script>fetch('https://example.invalid/blocked').then(r=>{if(r.status===403)document.body.style.background='#065f46';}).catch(()=>{document.body.style.background='#065f46';});</script>"
-                    "</body></html>";
-                RECT bnd{ 0, 0, 320, 220 };
-                const bool actOk = host.ActivateBlock(hTestWnd, 99, bnd, testHtml, "", false,
-                    [&](std::uint64_t, bool ok) { readyFlag = ok; });
-                Check(actOk, "WebView2HtmlHost::ActivateBlock launches lazily");
-
-                auto pumpUntil = [](auto pred, ULONGLONG maxMs) {
-                    const ULONGLONG t0 = GetTickCount64();
-                    MSG m{};
-                    while (!pred() && (GetTickCount64() - t0) < maxMs) {
-                        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-                            TranslateMessage(&m);
-                            DispatchMessageW(&m);
-                        }
-                        Sleep(15);
-                    }
-                };
-
-                pumpUntil([&]() { return readyFlag; }, 9000);
-                Check(readyFlag && host.IsEnvironmentInitialized() && host.IsBlockActive(99),
-                      "WebView2 block ready in offline sandbox");
-                if (readyFlag) {
-                    // Brief render dwell so WebView2 paints at least 1 frame before CapturePreview
-                    pumpUntil([]() { return false; }, 400);
-                    host.CaptureSnapshotAndSuspend(99, [&](std::uint64_t, std::vector<std::uint8_t> png) {
-                        capturedSnapPng = std::move(png);
-                        snapDone = true;
-                    });
-                    pumpUntil([&]() { return snapDone; }, 12000);
-                    pumpUntil([&]() { return host.IsBlockSuspended(99); }, 5000);
-                    Check(snapDone && capturedSnapPng.size() > 256 &&
-                          capturedSnapPng[0] == 0x89 && capturedSnapPng[1] == 'P',
-                          "WebView2 CapturePreview produces valid PNG snapshot");
-                    Check(host.IsBlockSuspended(99), "ICoreWebView2_3::TrySuspend suspends WebView2 (~0% idle CPU)");
-                }
-                host.Shutdown();
-                DestroyWindow(hTestWnd);
-            }
-        }
+        bool readyFlag = false;
+        bool snapDone = false;
+        const std::string testHtml =
+            "<!DOCTYPE html><html><body style='margin:0;background:#1d4ed8;color:#fff;font-family:Segoe UI;padding:18px'>"
+            "<h2 id='st'>CuadernU Tarjeta HTML Nativa</h2><p>Sin procesos Chromium ni WebView2.</p></body></html>";
+        RECT bnd{ 0, 0, 320, 220 };
+        const bool actOk = host.ActivateBlock(nullptr, 99, bnd, testHtml, "", false,
+            [&](std::uint64_t, bool ok) { readyFlag = ok; });
+        Check(actOk && readyFlag && !host.IsEnvironmentInitialized() && host.IsBlockActive(99),
+              "Native zero-WebView HTML block renders synchronously without browser process");
+        host.CaptureSnapshotAndSuspend(99, [&](std::uint64_t, std::vector<std::uint8_t> png) {
+            capturedSnapPng = std::move(png);
+            snapDone = true;
+        });
+        Check(snapDone && capturedSnapPng.size() > 256 &&
+              capturedSnapPng[0] == 0x89 && capturedSnapPng[1] == 'P',
+              "Native HTML card renderer produces valid PNG snapshot");
+        Check(host.IsBlockSuspended(99), "Native HTML block suspends cleanly (0% idle CPU)");
+        host.Shutdown();
 
         // .cudoc persistence + offscreen render of HtmlEmbed
         DocumentModel doc;

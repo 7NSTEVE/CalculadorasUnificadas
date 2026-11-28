@@ -17,14 +17,24 @@ namespace Vitral::Ui {
 
 // ============================================================================
 // Native Windows UI Automation (UIA) Provider for Vitral UI Kit (Phase 5)
-// Implements IRawElementProviderSimple + IInvokeProvider so NVDA, Narrator,
-// JAWS, keyboard navigation, and UiaParityTest inspect & invoke EVERY control!
+// Full IRawElementProviderSimple + IRawElementProviderFragment +
+// IRawElementProviderFragmentRoot + IInvokeProvider tree backed live by
+// VitralShell and served directly from CuadernU's MainWndProc (WM_GETOBJECT).
 // ============================================================================
 
 #ifdef _WIN32
-class VitralUiaNodeProvider final : public IRawElementProviderSimple, public IInvokeProvider {
+class VitralUiaNodeProvider final
+    : public IRawElementProviderSimple
+    , public IRawElementProviderFragment
+    , public IRawElementProviderFragmentRoot
+    , public IInvokeProvider
+{
 public:
-    VitralUiaNodeProvider(VitralShell* shell, std::shared_ptr<UiNode> node, HWND hostHwnd = nullptr);
+    VitralUiaNodeProvider(
+        VitralShell* shell,
+        std::shared_ptr<UiNode> node,
+        HWND hostHwnd = nullptr,
+        std::shared_ptr<UiNode> parentNode = nullptr);
     ~VitralUiaNodeProvider() = default;
 
     // IUnknown
@@ -38,6 +48,18 @@ public:
     IFACEMETHODIMP GetPropertyValue(PROPERTYID propertyId, VARIANT* pRetVal) override;
     IFACEMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple** pRetVal) override;
 
+    // IRawElementProviderFragment
+    IFACEMETHODIMP Navigate(NavigateDirection direction, IRawElementProviderFragment** pRetVal) override;
+    IFACEMETHODIMP GetRuntimeId(SAFEARRAY** pRetVal) override;
+    IFACEMETHODIMP get_BoundingRectangle(UiaRect* pRetVal) override;
+    IFACEMETHODIMP GetEmbeddedFragmentRoots(SAFEARRAY** pRetVal) override;
+    IFACEMETHODIMP SetFocus() override;
+    IFACEMETHODIMP get_FragmentRoot(IRawElementProviderFragmentRoot** pRetVal) override;
+
+    // IRawElementProviderFragmentRoot
+    IFACEMETHODIMP ElementProviderFromPoint(double x, double y, IRawElementProviderFragment** pRetVal) override;
+    IFACEMETHODIMP GetFocus(IRawElementProviderFragment** pRetVal) override;
+
     // IInvokeProvider
     IFACEMETHODIMP Invoke() override;
 
@@ -46,9 +68,13 @@ public:
     bool LastInvokeSucceeded() const noexcept { return lastInvokeOk_; }
 
 private:
+    bool IsRootNode() const noexcept;
+    std::shared_ptr<UiNode> FindParentOf(const std::shared_ptr<UiNode>& target) const;
+
     std::atomic<ULONG> refCount_{ 1 };
     VitralShell* shell_ = nullptr;
     std::shared_ptr<UiNode> node_;
+    std::shared_ptr<UiNode> parentNode_;
     HWND hostHwnd_ = nullptr;
     bool lastInvokeOk_ = false;
 };

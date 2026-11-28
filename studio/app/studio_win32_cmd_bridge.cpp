@@ -4036,10 +4036,7 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
                 st->htmlHost.DeactivateBlock(st->activeHtmlObjectId);
                 st->activeHtmlObjectId = 0;
             }
-            if (!WebView2HtmlHost::IsWebView2RuntimeInstalled()) {
-                st->statusBannerUtf8 = "Motor de vista web del sistema no detectado";
-                break;
-            }
+            // Renderizado nativo sin WebView2 (cero procesos Chromium)
             DocRect wr = obj->bounds;
             if (!tgt.isCanvas) {
                 if (const auto* pl = st->doc.Layout().PlacementAt(tgt.pageIndex)) {

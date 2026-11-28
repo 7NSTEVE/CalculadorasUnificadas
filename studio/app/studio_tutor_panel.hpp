@@ -3,7 +3,6 @@
 #include "../core/ai_provider_vault.hpp"
 #include "../core/command_stack.hpp"
 #include "../core/document_model.hpp"
-#include "../media/webview2_html_host.hpp"
 #include "../tutor/tutor_document_baker.hpp"
 #include "../tutor/tutor_sidecar_bridge.hpp"
 #include "../../ui_glass/translucent_tokens.hpp"
@@ -23,9 +22,9 @@
 
 namespace DocStudio::Tutor {
 
-// Non-modal guías de interfaz + material translúcido Win32 window hosting the CuadernU
-// Audiovisual Whiteboard Tutor (WebView2 secure origin https://tutor.cuadernu.local/
-// + decoupled Python Tutor Runtime managed via Win32 JobObject).
+// 100% Native Zero-WebView Win32 + Vitral 3D D3D11 PBR Tutor Window (Phase 4-3D & Phase 5).
+// Renders all 14 Tutor physics families (88 variants) natively on GPU/WARP with
+// interactive mouse orbit, scroll zoom, section cut plane, and 0 idle GPU frames.
 class StudioTutorPanel {
 public:
     using BakeCallbackFn = std::function<TutorBakeReport(const std::string& beatsJsonArrayUtf8)>;
