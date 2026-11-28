@@ -156,6 +156,9 @@ private:
     bool encryptMetadata_ = true;
     std::unordered_map<std::uint32_t, XRefEntry> xref_;
     mutable std::unordered_map<std::uint32_t, PdfValue> cache_;
+    // Fonts already measured by the text layout engine, keyed by object number (pdf_parser.cpp).
+    struct TextFontCache;
+    mutable std::shared_ptr<TextFontCache> textFontCache_;
     mutable std::unordered_map<std::uint32_t, std::unordered_map<std::size_t, PdfValue>> objStmCache_;
     std::vector<PdfPageInfo> pages_;
 
@@ -168,6 +171,8 @@ private:
     void DecryptValueTree(PdfValue& v, std::uint32_t objNum, std::uint16_t gen, bool insideTopStream = false) const;
     bool LoadObjStm(std::uint32_t objStmNum) const;
     void CollectPages(const PdfRef& nodeRef, const DocRect& inheritedMedia, const DocRect& inheritedCrop, bool hasInheritedCrop, int inheritedRot, const PdfDict* inheritedRes, std::vector<std::uint32_t>& visited, int depth);
+    // Interprets the page content (fonts, widths, text and graphics matrices, Form XObjects) and
+    // returns the page text; fills pages_[pageIndex0].textBoxes with one exact box per word.
     std::string ExtractPageText(const PdfValue& pageDictVal, const PdfDict* inheritedRes, std::size_t pageIndex0) const;
 };
 

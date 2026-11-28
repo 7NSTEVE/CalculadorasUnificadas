@@ -581,6 +581,15 @@ endif()
 target_link_libraries(PdfiumEngineTest PRIVATE DocumentCore tinta_nucleo psapi)
 add_test(NAME PdfiumEngineTest COMMAND PdfiumEngineTest)
 
+# Exact text geometry of the own PDF reader: widths, matrices, fonts and word boxes.
+add_executable(PdfTextGeometryTest tests/pdf_text_geometry_test.cpp)
+target_compile_definitions(PdfTextGeometryTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(PdfTextGeometryTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(PdfTextGeometryTest PRIVATE DocumentCore)
+add_test(NAME PdfTextGeometryTest COMMAND PdfTextGeometryTest)
+
 add_executable(GlobalFtsIndexTest tests/global_fts_index_test.cpp)
 target_compile_definitions(GlobalFtsIndexTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
