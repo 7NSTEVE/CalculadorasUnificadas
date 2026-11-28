@@ -298,6 +298,21 @@ final class EmuladorCalculadora: ObservableObject {
         leerPantalla()
     }
 
+    /// Teclea de forma síncrona y determinista (pruebas y capturas): cada tecla se pulsa, se
+    /// mantiene `msPulsada` de tiempo emulado y se suelta con otra pausa de `msSuelta`, para que el
+    /// firmware vea cada pulsación por separado. No toca el reloj de la vista ni el historial.
+    func teclearDeterminista(_ codigos: [UInt8], msPulsada: UInt32 = 150, msSuelta: UInt32 = 150) {
+        guard let emulador, !codigos.isEmpty else { return }
+        if teclaPulsada != nil { soltarDeVerdad() }
+        for codigo in codigos {
+            calcemu_key_down(emulador, codigo)
+            calcemu_advance(emulador, msPulsada)
+            calcemu_key_up(emulador)
+            calcemu_advance(emulador, msSuelta)
+        }
+        leerPantalla()
+    }
+
     // MARK: - Teclado
 
     func pulsar(_ codigo: UInt8) {

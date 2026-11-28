@@ -67,9 +67,11 @@ struct VistaCalculadora: View {
 
     @Environment(\.scenePhase) private var fase
 
-    init(modelo: ModeloCalculadora) {
+    /// `emulador` permite mostrar una calculadora que ya se usó (pruebas y capturas del CI);
+    /// sin él, la vista arranca la suya.
+    init(modelo: ModeloCalculadora, emulador: EmuladorCalculadora? = nil) {
         self.modelo = modelo
-        _emulador = StateObject(wrappedValue: EmuladorCalculadora(modelo: modelo))
+        _emulador = StateObject(wrappedValue: emulador ?? EmuladorCalculadora(modelo: modelo))
         _sesion = StateObject(wrappedValue: SesionEstudio(modelo: modelo.id))
     }
 

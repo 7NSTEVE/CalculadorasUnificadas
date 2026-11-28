@@ -312,10 +312,12 @@ struct VistaCalculadoraV47: View {
 
     @StateObject private var emulador: EmuladorCasioV47
 
-    init(modelo: ModeloCalculadora, centro: CentroCasioCuadernU? = nil) {
+    /// `emulador` permite mostrar una calculadora que ya se usó (pruebas y capturas del CI);
+    /// sin él, la vista arranca la suya.
+    init(modelo: ModeloCalculadora, centro: CentroCasioCuadernU? = nil, emulador: EmuladorCasioV47? = nil) {
         self.modelo = modelo
         self.centro = centro
-        _emulador = StateObject(wrappedValue: EmuladorCasioV47(modelo: modelo))
+        _emulador = StateObject(wrappedValue: emulador ?? EmuladorCasioV47(modelo: modelo))
     }
 
     var body: some View {

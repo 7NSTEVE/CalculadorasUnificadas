@@ -146,6 +146,76 @@ final class CuadernU4CalculadorasTests: XCTestCase {
         )
     }
 
+    /// Las cuatro calculadoras hacen una cuenta de verdad: se pulsa 7 × 8 con las mismas teclas de la
+    /// carátula (por nombre, desde la disposición de cada modelo), se exige que la pantalla cambie y se
+    /// guarda la captura de la app con el resultado, para revisarla a ojo (debe decir 56).
+    @MainActor
+    func testLasCuatroCalculadorasCalculan7Por8() {
+        let outDir = ProcessInfo.processInfo.environment["CUADERNU_SHOTS_DIR"]
+            ?? (NSTemporaryDirectory() + "ipados_screenshots")
+        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let ipadSize = CGSize(width: 820, height: 1180)
+
+        // fx-570LA X y fx-570VN PLUS (emulador calcemu): encender con AC y teclear 7 × 8 =.
+        let calcemu: [(ModeloCalculadora, String)] = [
+            (.classwiz, "ipados_07_fx_570lax_7x8.png"),
+            (.esplus, "ipados_08_fx_570vnplus_7x8.png"),
+        ]
+        for (modelo, archivo) in calcemu {
+            let emu = EmuladorCalculadora(modelo: modelo)
+            XCTAssertTrue(emu.cargada, "\(modelo.id) debe cargar")
+            guard let encender = modelo.disposicion.codigos(para: ["AC"]),
+                  let cuenta = modelo.disposicion.codigos(para: ["7", "POR", "8", "IGUAL"]) else {
+                XCTFail("\(modelo.id): faltan teclas en la disposición")
+                continue
+            }
+            emu.avanzarDeterminista(ms: 600)
+            emu.teclearDeterminista(encender)
+            emu.avanzarDeterminista(ms: 400)
+            let antes = emu.pixeles
+            emu.teclearDeterminista(cuenta)
+            emu.avanzarDeterminista(ms: 800)
+            let cambiados = zip(antes, emu.pixeles).filter { $0 != $1 }.count
+            XCTAssertGreaterThan(cambiados, 30, "\(modelo.id): la pantalla debe cambiar al calcular 7 × 8")
+            capturarVistaSwiftUI(
+                NavigationStack { VistaCalculadora(modelo: modelo, emulador: emu) },
+                nombre: archivo, tamano: ipadSize, esperaSegundos: 1.0, directorio: outDir)
+        }
+
+        // fx-CG50 y fx-991CW (motores v47): abrir la app de cálculo y teclear 7 × 8 EXE.
+        let v47: [(ModeloCalculadora, [String], Int, String)] = [
+            (.cg50, ["EXE"], 25, "ipados_09_fx_cg50_7x8.png"),   // MAIN MENU -> Run-Matrix
+            (.cw2, ["OK"], 3, "ipados_10_fx_991cw_7x8.png"),     // HOME -> Calculate
+        ]
+        for (modelo, abrir, pasosTecla, archivo) in v47 {
+            let emu = EmuladorCasioV47(modelo: modelo)
+            XCTAssertTrue(emu.cargada, "\(modelo.id) debe cargar")
+            func teclear(_ nombres: [String], pasosDespues: Int) {
+                for nombre in nombres {
+                    guard let codigo = modelo.disposicion.teclas.first(where: { $0.nombre == nombre })?.codigoMatriz16 else {
+                        XCTFail("\(modelo.id): falta la tecla \(nombre)")
+                        return
+                    }
+                    emu.pulsar(codigo)
+                    emu.avanzarDeterminista(pasos: pasosTecla)
+                    emu.soltar(codigo)
+                    emu.avanzarDeterminista(pasos: pasosDespues)
+                }
+            }
+            emu.avanzarDeterminista(pasos: 6)
+            teclear(abrir, pasosDespues: pasosTecla * 5)
+            let antes = emu.capturarImagenUIImage()?.pngData()
+            teclear(["7", "POR", "8", "EXE"], pasosDespues: pasosTecla * 2)
+            emu.avanzarDeterminista(pasos: pasosTecla * 5)
+            let despues = emu.capturarImagenUIImage()?.pngData()
+            XCTAssertNotNil(despues, "\(modelo.id) debe dar una imagen de la pantalla")
+            XCTAssertNotEqual(antes, despues, "\(modelo.id): la pantalla debe cambiar al calcular 7 × 8")
+            capturarVistaSwiftUI(
+                NavigationStack { VistaCalculadoraV47(modelo: modelo, emulador: emu) },
+                nombre: archivo, tamano: ipadSize, esperaSegundos: 1.0, directorio: outDir)
+        }
+    }
+
     @MainActor
     private func capturarVistaSwiftUI<V: View>(
         _ vista: V,
