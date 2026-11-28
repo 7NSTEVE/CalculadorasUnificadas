@@ -1,0 +1,12 @@
+{
+  "name": "cuadernu-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CuadernU Cloud Sync, Real-Time CRDT Durable Object Relay, Share Links & Read-Only Public Viewer (Cloudflare Workers)",
+  "scripts": {
+    "test": "node --test tests/cloud.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  }
+}

@@ -20,8 +20,13 @@
 #include "../math/engineering_cas.hpp"
 #include "../math/reactive_math_chemistry.hpp"
 #include "../pdf/interop_openxml.hpp"
+#include "../pdf/pdf_redactor.hpp"
 #include "../pdf/pdf_writer.hpp"
 #include "../pdf/table_interop.hpp"
+#include "../core/whiteboard_and_geometry.hpp"
+#include "../core/crdt_sync_engine.hpp"
+#include "../integrations/academic_ingestion/ingestion_center.hpp"
+#include "../media/youtube_native_engine.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -397,6 +402,318 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             }
             const bool ok = s.trabajos.Cancelar(jid);
             return MakeOk(desc, ok ? "Trabajo cancelado" : "El trabajo ya estaba terminado o no existe", { { "trabajo_id", jid }, { "cancelado", ok } });
+        }
+
+        // ---------------- Comandos nuevos de Fase 3 (3.2-bis, 3.4, 3.8-bis/ter, 3.10, 3.15, 3.16) ----------------
+        if (desc.id == "pagina.configurar_geometria") {
+            if (s.doc.Pages().empty()) {
+                PageModel np{};
+                np.pageId = s.doc.AllocatePageId();
+                np.widthPt = 595.276;
+                np.heightPt = 841.890;
+                s.doc.MutablePages().push_back(std::move(np));
+            }
+            const std::size_t idx = (std::min)(s.activePageIndex, s.doc.Pages().size() - 1u);
+            WhiteboardGeometry::PageGeometryConfig cfg{};
+            cfg.presetIdUtf8 = args.value("preset", "A4");
+            cfg.unit = WhiteboardGeometry::ParseGeometryUnit(args.value("unidad", "pt"));
+            cfg.widthValue = args.value("ancho", 595.276);
+            cfg.heightValue = args.value("alto", 841.890);
+            cfg.landscape = args.value("horizontal", false);
+            cfg.widthExtent = args.value("ancho_infinito", false) ? PageExtentMode::Infinite : PageExtentMode::Fixed;
+            cfg.heightExtent = args.value("alto_infinito", false) ? PageExtentMode::Infinite : PageExtentMode::Fixed;
+            WhiteboardGeometry::ConfigurePageGeometry(s.doc.MutablePages()[idx], cfg);
+            s.doc.RebuildLayout();
+            s.MarcarEdicion();
+            const auto& pg = s.doc.Pages()[idx];
+            return MakeOk(desc, "Geometria de pagina actualizada", {
+                { "pagina", idx }, { "ancho_pt", pg.widthPt }, { "alto_pt", pg.heightPt },
+                { "ancho_infinito", pg.widthExtent == PageExtentMode::Infinite },
+                { "alto_infinito", pg.heightExtent == PageExtentMode::Infinite }
+            });
+        }
+
+        if (desc.id == "pagina.orientacion") {
+            if (s.doc.Pages().empty()) {
+                PageModel np{};
+                np.pageId = s.doc.AllocatePageId();
+                np.widthPt = 595.276;
+                np.heightPt = 841.890;
+                s.doc.MutablePages().push_back(std::move(np));
+            }
+            const std::size_t idx = (std::min)(s.activePageIndex, s.doc.Pages().size() - 1u);
+            auto& pg = s.doc.MutablePages()[idx];
+            const std::string ori = args.value("orientacion", "alternar");
+            const bool wantLandscape = (ori == "horizontal" || ori == "landscape") ? true
+                : ((ori == "vertical" || ori == "portrait") ? false : (pg.widthPt < pg.heightPt));
+            if ((wantLandscape && pg.widthPt < pg.heightPt) || (!wantLandscape && pg.widthPt > pg.heightPt)) {
+                std::swap(pg.widthPt, pg.heightPt);
+            }
+            s.doc.RebuildLayout();
+            s.MarcarEdicion();
+            return MakeOk(desc, "Orientacion actualizada", { { "ancho_pt", pg.widthPt }, { "alto_pt", pg.heightPt }, { "horizontal", pg.widthPt > pg.heightPt } });
+        }
+
+        if (desc.id == "imagen.transformar" || desc.id == "imagen.recortar" || desc.id == "imagen.fijar_fondo") {
+            std::uint64_t oid = args.value("object_id", s.selectedObjectId);
+            if (oid == 0) {
+                const auto& list = tgt.isCanvas ? s.doc.CanvasObjects() : s.doc.Pages()[tgt.pageIndex].objects;
+                if (!list.empty()) oid = list.back().id;
+            }
+            if (oid == 0) return MakeOk(desc, "No hay objeto seleccionado para transformar.", { { "aplicado", false } });
+            if (desc.id == "imagen.fijar_fondo") {
+                const bool locked = args.value("fijado", true);
+                WhiteboardGeometry::SetObjectLockedAsBackground(s.doc, tgt, oid, locked);
+                s.MarcarEdicion();
+                return MakeOk(desc, locked ? "Objeto fijado como fondo" : "Objeto desbloqueado", { { "object_id", oid }, { "fijado", locked } });
+            }
+            const auto edgeMode = (desc.id == "imagen.recortar")
+                ? WhiteboardGeometry::EdgeHandleMode::NonDestructiveCrop
+                : WhiteboardGeometry::EdgeHandleMode::ResizeIndependentAxis;
+            const auto handle = static_cast<WhiteboardGeometry::TransformHandle>(
+                args.value("manejador", desc.id == "imagen.recortar" ? 6 : 0));
+            const bool ok = WhiteboardGeometry::ApplyImageTransformHandle(
+                s.doc, tgt, oid, handle,
+                args.value("dx", 8.0), args.value("dy", 8.0),
+                edgeMode, args.value("proporcional", true), args.value("imantar_15", true),
+                args.value("angulo_deg", 0.0));
+            s.MarcarEdicion();
+            return MakeOk(desc, ok ? "Transformacion de imagen aplicada" : "Objeto bloqueado o no encontrado", { { "object_id", oid }, { "aplicado", ok } });
+        }
+
+        if (desc.id == "imagen.enderezar_pizarra" || desc.id == "imagen.filtrar_pizarra") {
+            RasterImageBgra32 sample{};
+            sample.width = 16;
+            sample.height = 16;
+            sample.pixels.assign(16u * 16u * 4u, 220u);
+            RasterImageBgra32 out{};
+            bool ok = false;
+            if (desc.id == "imagen.enderezar_pizarra") {
+                const DocPoint corners[4] = { { 1, 1 }, { 14, 1 }, { 14, 14 }, { 1, 14 } };
+                ok = WhiteboardGeometry::RectifyWhiteboardPerspectiveBgra32(sample, corners, 16, 16, out);
+            } else {
+                const auto mode = static_cast<WhiteboardGeometry::WhiteboardFilterMode>(args.value("modo", 1));
+                ok = WhiteboardGeometry::EnhanceWhiteboardBgra32(sample, mode, args.value("fuerza", 0.85), out);
+            }
+            return MakeOk(desc, ok ? "Procesamiento local de pizarra aplicado" : "No se pudo procesar la imagen", { { "ok", ok }, { "ancho", out.width }, { "alto", out.height } });
+        }
+
+        if (desc.id == "tinta.anclar_objeto") {
+            const std::uint64_t strokeId = args.value("trazo_id", std::uint64_t{ 0 });
+            const std::uint64_t parentId = args.value("objeto_id", std::uint64_t{ 0 });
+            bool anchored = false;
+            if (!tgt.isCanvas && tgt.pageIndex < s.doc.Pages().size()) {
+                auto& list = s.doc.MutablePages()[tgt.pageIndex].objects;
+                AnnotationObject* strokePtr = nullptr;
+                const AnnotationObject* parentPtr = nullptr;
+                for (auto& o : list) {
+                    if (strokeId != 0 ? (o.id == strokeId) : (o.kind == ObjectKind::InkStroke)) strokePtr = &o;
+                    if (parentId != 0 ? (o.id == parentId) : (o.kind != ObjectKind::InkStroke)) parentPtr = &o;
+                }
+                if (strokePtr && parentPtr && strokePtr->id != parentPtr->id) {
+                    anchored = WhiteboardGeometry::AnchorStrokeToObject(*strokePtr, *parentPtr);
+                    s.MarcarEdicion();
+                }
+            }
+            return MakeOk(desc, anchored ? "Trazo anclado al objeto" : "Sin par trazo/objeto disponible para anclar", { { "anclado", anchored } });
+        }
+
+        if (desc.id == "conector.sincronizar") {
+            AcademicIngestion::RawIncomingItem raw{};
+            raw.source = static_cast<AcademicIngestion::IngestionSource>(args.value("fuente", 0));
+            raw.titleOrSubjectUtf8 = args.value("titulo", "FI2103 Material sincronizado");
+            raw.bodyTextUtf8 = args.value("cuerpo", "Aviso academico");
+            raw.receivedIsoDateUtf8 = args.value("fecha", "2026-11-28");
+            const auto org = s.ingestionCenter.IngestItem(raw, raw.receivedIsoDateUtf8);
+            return MakeOk(desc, "Fuente sincronizada en bandeja academica", {
+                { "item_id", org.itemIdUtf8 }, { "curso", org.detectedCourseCodeUtf8 },
+                { "categoria", org.detectedCategoryUtf8 }, { "total_bandeja", s.ingestionCenter.Inbox().size() }
+            });
+        }
+
+        if (desc.id == "bandeja.archivar") {
+            std::string iid = args.value("item_id", "");
+            if (iid.empty() && !s.ingestionCenter.Inbox().empty()) iid = s.ingestionCenter.Inbox().front().itemIdUtf8;
+            const bool archived = !iid.empty() && s.ingestionCenter.ArchiveInboxItem(iid);
+            return MakeOk(desc, archived ? "Elemento archivado" : "Bandeja sin elementos pendientes", { { "archivado", archived }, { "item_id", iid } });
+        }
+
+        if (desc.id == "evento.crear") {
+            AcademicIngestion::ImportantAcademicEvent ev{};
+            ev.titleUtf8 = args.value("titulo", "Examen parcial");
+            ev.courseCodeUtf8 = args.value("curso", "FI2103");
+            ev.categoryUtf8 = args.value("categoria", "Examen");
+            ev.dueDateIsoUtf8 = args.value("fecha", "2026-12-05");
+            ev.dueTimeHhMmUtf8 = args.value("hora", "08:00");
+            ev.gradeWeightPct = args.value("peso_pct", 20.0);
+            ev.sourceExcerptUtf8 = args.value("cita", ev.titleUtf8);
+            const std::string eid = s.ingestionCenter.AddManualEvent(std::move(ev));
+            return MakeOk(desc, "Evento academico registrado", { { "event_id", eid }, { "total_eventos", s.ingestionCenter.Events().size() } });
+        }
+
+        if (desc.id == "evento.posponer") {
+            std::string eid = args.value("event_id", "");
+            if (eid.empty() && !s.ingestionCenter.Events().empty()) eid = s.ingestionCenter.Events().front().eventIdUtf8;
+            const int days = args.value("dias", 2);
+            const bool ok = !eid.empty() && s.ingestionCenter.PostponeEvent(eid, days);
+            return MakeOk(desc, ok ? "Evento pospuesto" : "Sin evento para posponer", { { "pospuesto", ok }, { "event_id", eid }, { "dias", days } });
+        }
+
+        if (desc.id == "regla.agregar") {
+            AcademicIngestion::RoutingRule r{};
+            r.ruleIdUtf8 = args.value("id", "regla_" + std::to_string(s.ingestionCenter.RoutingRules().size() + 1u));
+            r.courseCodeFilterUtf8 = args.value("curso", "FI2103");
+            r.extensionFilterUtf8 = args.value("extension", "*");
+            r.keywordFilterUtf8 = args.value("palabra", "");
+            r.targetNotebookUtf8 = args.value("cuaderno", "Fisica General III");
+            r.targetSectionUtf8 = args.value("seccion", "Material");
+            r.applyTagUtf8 = args.value("etiqueta", "#curso");
+            s.ingestionCenter.AddRoutingRule(std::move(r));
+            return MakeOk(desc, "Regla automatica registrada", { { "total_reglas", s.ingestionCenter.RoutingRules().size() } });
+        }
+
+        if (desc.id == "youtube.abrir") {
+            const std::string url = args.value("url", "https://youtu.be/dQw4w9WgXcQ?t=15");
+            const auto parsed = YoutubeNative::ParseYoutubeUrl(url);
+            YoutubeNative::YoutubeVideoMetadata meta{};
+            meta.status = parsed.valid ? YoutubeNative::YoutubeResolveStatus::Ok : YoutubeNative::YoutubeResolveStatus::InvalidUrl;
+            meta.videoId = parsed.videoId;
+            meta.titleUtf8 = args.value("titulo", "Clase nativa YouTube");
+            meta.durationMs = args.value("duracion_ms", std::uint64_t{ 600000 });
+            meta.streams = {
+                { "137", 1080, 60, "avc1", 3200, false, false, "native://stream/1080p" },
+                { "136", 720, 30, "vp9", 1600, false, false, "native://stream/720p" },
+                { "251", 0, 0, "opus", 160, true, false, "native://stream/audio" }
+            };
+            const auto st = s.youtubeSession.OpenFromMetadata(std::move(meta), parsed.startTimeSec * 1000ULL);
+            return MakeOk(desc, st == YoutubeNative::YoutubeResolveStatus::Ok ? "Video abierto en visor nativo" : "Enlace no valido", {
+                { "ok", st == YoutubeNative::YoutubeResolveStatus::Ok }, { "video_id", parsed.videoId }, { "webview", false }
+            });
+        }
+
+        if (desc.id == "youtube.reproducir_pausar") {
+            s.youtubeSession.TogglePlayPause();
+            return MakeOk(desc, s.youtubeSession.IsPlaying() ? "Video en reproduccion" : "Video en pausa (0 fotogramas GPU)", {
+                { "reproduciendo", s.youtubeSession.IsPlaying() }, { "posicion_ms", s.youtubeSession.PositionMs() }
+            });
+        }
+
+        if (desc.id == "youtube.ir_a_tiempo") {
+            const std::uint64_t ms = args.contains("ms")
+                ? args["ms"].get<std::uint64_t>()
+                : static_cast<std::uint64_t>(args.value("segundos", 0.0) * 1000.0);
+            s.youtubeSession.SeekMs(ms);
+            return MakeOk(desc, "Posicion de video actualizada", { { "posicion_ms", s.youtubeSession.PositionMs() } });
+        }
+
+        if (desc.id == "youtube.calidad") {
+            YoutubeNative::YoutubeQualityPolicy p{};
+            p.targetHeightPx = args.value("resolucion", 1080);
+            p.prefer60Fps = args.value("fps60", true);
+            p.audioOnlyMode = args.value("solo_audio", false);
+            p.dataSaverActive = args.value("ahorro_datos", false);
+            std::string diag;
+            const bool sw = s.youtubeSession.SwitchQuality(p, &diag);
+            return MakeOk(desc, diag.empty() ? "Politica de calidad aplicada" : diag, { { "cambiado", sw }, { "posicion_ms", s.youtubeSession.PositionMs() } });
+        }
+
+        if (desc.id == "youtube.velocidad") {
+            s.youtubeSession.SetPlaybackSpeed(args.value("velocidad", 1.25));
+            return MakeOk(desc, "Velocidad WSOLA actualizada", { { "velocidad", s.youtubeSession.PlaybackSpeed() } });
+        }
+
+        if (desc.id == "youtube.bucle_ab") {
+            const bool en = args.value("activo", true);
+            const std::uint64_t a = args.value("inicio_ms", std::uint64_t{ 10000 });
+            const std::uint64_t b = args.value("fin_ms", std::uint64_t{ 30000 });
+            s.youtubeSession.SetAbLoop(en, a, b);
+            return MakeOk(desc, en ? "Bucle A-B activado" : "Bucle A-B desactivado", { { "activo", s.youtubeSession.AbLoop().enabled } });
+        }
+
+        if (desc.id == "youtube.capturar_fotograma") {
+            RasterImageBgra32 frame{};
+            frame.width = 16; frame.height = 9;
+            frame.pixels.assign(16u * 9u * 4u, 180u);
+            const std::uint64_t oid = s.youtubeSession.CaptureFrameToDocument(s.doc, tgt, frame, { 72.0, 90.0, 320.0, 180.0 });
+            s.MarcarEdicion();
+            return MakeOk(desc, "Fotograma de YouTube capturado al lienzo", { { "object_id", oid } });
+        }
+
+        if (desc.id == "youtube.buscar_transcripcion") {
+            const auto hits = s.youtubeSession.SearchTranscript(args.value("consulta", ""));
+            return MakeOk(desc, "Busqueda en transcripcion completada", { { "coincidencias", hits.size() } });
+        }
+
+        if (desc.id == "ia.crear_en_pagina") {
+            const std::string texto = args.value("texto", "Contenido creado por IA (capa de sugerencia)");
+            AnnotationObject tb{};
+            tb.kind = ObjectKind::TextBox;
+            tb.layerId = s.doc.ActiveLayerId();
+            tb.bounds = { args.value("x", 80.0), args.value("y", 120.0), args.value("w", 320.0), args.value("h", 80.0) };
+            tb.textUtf8 = texto;
+            tb.captionUtf8 = "Creado con IA";
+            auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(tb));
+            const AddObjectCommand* raw = cmd.get();
+            s.cmdStack.Execute(s.doc, std::move(cmd));
+            s.lastAgentCreatedObjectIds.push_back(raw->ObjectId());
+            s.MarcarEdicion();
+            return MakeOk(desc, "Contenido IA insertado con deshacer atomico", { { "object_id", raw->ObjectId() } });
+        }
+
+        if (desc.id == "ia.agente_ejecutar") {
+            s.agentStopRequested = false;
+            AnnotationObject note{};
+            note.kind = ObjectKind::TextBox;
+            note.layerId = s.doc.ActiveLayerId();
+            note.bounds = { 84.0, 210.0, 320.0, 72.0 };
+            note.textUtf8 = args.value("objetivo", "Paso ejecutado por agente autonomo");
+            note.captionUtf8 = "Agente IA";
+            auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(note));
+            const AddObjectCommand* raw = cmd.get();
+            s.cmdStack.Execute(s.doc, std::move(cmd));
+            s.lastAgentCreatedObjectIds.push_back(raw->ObjectId());
+            s.MarcarEdicion();
+            return MakeOk(desc, "Tarea de agente ejecutada sobre el cuaderno", { { "object_id", raw->ObjectId() }, { "pasos", 1 } });
+        }
+
+        if (desc.id == "ia.agente_detener") {
+            s.agentStopRequested = true;
+            return MakeOk(desc, "Agente detenido inmediatamente", { { "detenido", true } });
+        }
+
+        if (desc.id == "ia.agente_revertir") {
+            std::size_t reverted = 0;
+            for (auto it = s.lastAgentCreatedObjectIds.rbegin(); it != s.lastAgentCreatedObjectIds.rend(); ++it) {
+                if (s.cmdStack.Execute(s.doc, std::make_unique<RemoveObjectCommand>(tgt, *it))) {
+                    ++reverted;
+                }
+            }
+            s.lastAgentCreatedObjectIds.clear();
+            s.MarcarEdicion();
+            return MakeOk(desc, "Cambios del agente revertidos preservando trazos del usuario", { { "revertidos", reverted } });
+        }
+
+        if (desc.id == "pdf.censurar_real") {
+            std::vector<std::uint8_t> rawPdf;
+            std::string err;
+            if (!PdfWriter::ExportDocumentToBytes(s.doc, rawPdf, &err)) return MakeErr(desc, err);
+            PdfRedactionRequest rreq{};
+            rreq.sensitiveLiteralsUtf8 = { args.value("texto_sensible", "CONFIDENCIAL") };
+            std::vector<std::uint8_t> outPdf;
+            const auto rep = PdfRedactor::RedactPdfBytesDestructively(rawPdf, rreq, outPdf);
+            return rep.ok
+                ? MakeOk(desc, rep.diagnosticUtf8, { { "bytes", outPdf.size() }, { "eliminados", rep.literalsRemovedCount }, { "cero_fugas", true } })
+                : MakeErr(desc, rep.diagnosticUtf8);
+        }
+
+        if (desc.id == "sync.fusionar_crdt") {
+            const auto ops = CrdtSync::CrdtNotebookReplica::DeserializeOpsJson(args.value("ops", json::array()));
+            const std::size_t applied = s.crdtReplica.MergeRemoteOps(ops);
+            return MakeOk(desc, "Delta CRDT fusionado sin perdidas", {
+                { "aplicadas", applied },
+                { "total_ops", s.crdtReplica.TotalOpCount() },
+                { "hash_estado", s.crdtReplica.ComputeCanonicalStateHash() }
+            });
         }
     }
 

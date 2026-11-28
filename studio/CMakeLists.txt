@@ -57,6 +57,9 @@ set(DOC_CORE_SOURCES
     core/cudoc_storage.cpp
     core/cudoc_v2/cudoc_v2.cpp
     core/global_fts_index.cpp
+    core/whiteboard_and_geometry.cpp
+    core/crdt_sync_engine.cpp
+    core/phase3_parity_extensions.cpp
     core/ink_engine.cpp
     core/knowledge_graph.cpp
     core/notebook_vault.cpp
@@ -75,6 +78,7 @@ set(DOC_CORE_SOURCES
     bridge/calc_bridge.cpp
     pdf/pdf_parser.cpp
     pdf/pdf_writer.cpp
+    pdf/pdf_redactor.cpp
     pdf/pdfium_engine.cpp
     pdf/winrt_adapters.cpp
     pdf/pdf_signer.cpp
@@ -86,7 +90,9 @@ set(DOC_CORE_SOURCES
     interop/notion_markdown.cpp
     interop/printout_engine.cpp
     media/native_video_engine.cpp
+    media/youtube_native_engine.cpp
     media/webview2_html_host.cpp
+    integrations/academic_ingestion/ingestion_center.cpp
     engine/rhi/vitral_rhi.cpp
     engine/compositor/vitral_compositor.cpp
     render/d2d_renderer.cpp
@@ -188,6 +194,7 @@ add_library(CuadernuAppCore STATIC
     app_core/command_headless_handlers.cpp
     app_core/ui_registry.cpp
     app_core/agent_parity_bridge.cpp
+    core/ai_canvas_agent.cpp
 )
 target_compile_definitions(CuadernuAppCore PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
@@ -570,6 +577,47 @@ if(MSVC)
 endif()
 target_link_libraries(GlobalFtsIndexTest PRIVATE DocumentCore tinta_nucleo)
 add_test(NAME GlobalFtsIndexTest COMMAND GlobalFtsIndexTest)
+
+# Fase 3: Pizarra/geometria infinita, ingesta academica, YouTube nativo + WSOLA, IA creadora/agente y CRDT/paridad
+add_executable(WhiteboardAndGeometryTest tests/whiteboard_and_geometry_test.cpp)
+target_compile_definitions(WhiteboardAndGeometryTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(WhiteboardAndGeometryTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(WhiteboardAndGeometryTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME WhiteboardAndGeometryTest COMMAND WhiteboardAndGeometryTest)
+
+add_executable(AcademicIngestionAndEventsTest tests/academic_ingestion_and_events_test.cpp)
+target_compile_definitions(AcademicIngestionAndEventsTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(AcademicIngestionAndEventsTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(AcademicIngestionAndEventsTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME AcademicIngestionAndEventsTest COMMAND AcademicIngestionAndEventsTest)
+
+add_executable(NativeYoutubeAndWsolaTest tests/native_youtube_and_wsola_test.cpp)
+target_compile_definitions(NativeYoutubeAndWsolaTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(NativeYoutubeAndWsolaTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(NativeYoutubeAndWsolaTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME NativeYoutubeAndWsolaTest COMMAND NativeYoutubeAndWsolaTest)
+
+add_executable(AiCanvasAndAgentTest tests/ai_canvas_and_agent_test.cpp)
+target_compile_definitions(AiCanvasAndAgentTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(AiCanvasAndAgentTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(AiCanvasAndAgentTest PRIVATE CuadernuAppCore DocumentCore CuadernuTecIntegration tinta_nucleo)
+add_test(NAME AiCanvasAndAgentTest COMMAND AiCanvasAndAgentTest)
+
+add_executable(CrdtCollabAndParityExtTest tests/crdt_collab_and_parity_ext_test.cpp)
+target_compile_definitions(CrdtCollabAndParityExtTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(CrdtCollabAndParityExtTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CrdtCollabAndParityExtTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME CrdtCollabAndParityExtTest COMMAND CrdtCollabAndParityExtTest)
 
 
 

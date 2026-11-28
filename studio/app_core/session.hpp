@@ -9,16 +9,21 @@
 #include "../core/camera.hpp"
 #include "../core/collaboration_publish_sync.hpp"
 #include "../core/command_stack.hpp"
+#include "../core/crdt_sync_engine.hpp"
 #include "../core/doc_types.hpp"
 #include "../core/document_model.hpp"
 #include "../core/ink_engine.hpp"
 #include "../core/keymap_config.hpp"
 #include "../core/knowledge_graph.hpp"
 #include "../core/notebook_vault.hpp"
+#include "../core/phase3_parity_extensions.hpp"
 #include "../core/smart_script_reflow.hpp"
 #include "../core/structured_database.hpp"
 #include "../core/studio_profile_store.hpp"
 #include "../core/study_assistant_tools.hpp"
+#include "../core/whiteboard_and_geometry.hpp"
+#include "../integrations/academic_ingestion/ingestion_center.hpp"
+#include "../media/youtube_native_engine.hpp"
 #include "../pdf/flexcil_study_overlay.hpp"
 
 #include <nlohmann/json.hpp>
@@ -197,6 +202,15 @@ struct SesionDocumento {
     GestorPermisos gestorPermisos;
     BitacoraAgente bitacora;
     ServicioTrabajos trabajos;
+
+    // Subsistemas Fase 3: ingesta academica, YouTube nativo, CRDT, jerarquia y localizacion
+    DocStudio::AcademicIngestion::AcademicIngestionCenter ingestionCenter;
+    DocStudio::YoutubeNative::NativeYoutubeSession youtubeSession;
+    DocStudio::CrdtSync::CrdtNotebookReplica crdtReplica{ "win_local", "nb_active" };
+    DocStudio::Phase3Ext::NotebookHierarchyManager hierarchy;
+    DocStudio::Phase3Ext::LocalizationCatalog localization;
+    bool agentStopRequested = false;
+    std::vector<std::uint64_t> lastAgentCreatedObjectIds;
 
     // Hook opcional para que la GUI (Win32 o futuro Vitral) reaccione a cambios
     std::function<void(const std::string& reason)> onStateChanged;

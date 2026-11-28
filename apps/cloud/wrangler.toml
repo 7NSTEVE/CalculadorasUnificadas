@@ -1,0 +1,20 @@
+name = "cuadernu-cloud"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "NOTEBOOK_ROOM"
+class_name = "NotebookRoomDO"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["NotebookRoomDO"]
+
+[[d1_databases]]
+binding = "CUADERNU_DB"
+database_name = "cuadernu-cloud-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[r2_buckets]]
+binding = "CUADERNU_BLOBS"
+bucket_name = "cuadernu-blobs"

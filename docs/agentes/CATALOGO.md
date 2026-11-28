@@ -7,8 +7,8 @@
 
 | Registro | Cantidad |
 |---|---:|
-| Comandos totales (`RegistroComandos`) | 339 |
-| Comandos estables | 325 |
+| Comandos totales (`RegistroComandos`) | 366 |
+| Comandos estables | 352 |
 | Comandos experimentales | 14 |
 | Ajustes y personalizaciones (`RegistroAjustes`) | 80 |
 | Superficies de interfaz (`RegistroInterfaz`) | 8 |
@@ -34,7 +34,7 @@
 | `academico.evals_tec` | Academic evals tec | Academic evals tec | - | estable | `leer` | No |
 | `academico.matricula_tec` | Academic matricula tec | Academic matricula tec | - | estable | `leer` | No |
 
-### Académico (8)
+### Académico (13)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
@@ -46,6 +46,11 @@
 | `academico.notas_tec` | Expediente, estadísticas y registro de notas... | Academic notas tec | - | estable | `leer` | No |
 | `academico.calendar_tec` | Calendario unificado de entregas, clases y citas... | Academic calendar tec | - | estable | `leer` | No |
 | `academico.plagio_tec` | Trámites, control de plagio y servicios TEC... | Academic plagio tec | - | estable | `leer` | No |
+| `conector.sincronizar` | Sincronizar fuentes académicas y bandeja | Sync academic sources and inbox | - | estable | `red_e_ia` | No |
+| `bandeja.archivar` | Archivar elemento de la bandeja de entrada | Archive inbox item | - | estable | `organizar_biblioteca` | No |
+| `evento.crear` | Crear evento o entrega importante | Create important academic event | - | estable | `organizar_biblioteca` | No |
+| `evento.posponer` | Posponer fecha de evento académico | Postpone academic event | - | estable | `organizar_biblioteca` | No |
+| `regla.agregar` | Agregar regla automática de organización | Add automatic routing rule | - | estable | `cambiar_ajustes` | No |
 
 ### Accesibilidad (7)
 
@@ -249,7 +254,7 @@
 | `tutor.encerrar_preguntar` | Circle region and ask Tutor | Circle region and ask Tutor | - | estable | `red_e_ia` | No |
 | `tutor.codigo_qr_ipad` | Show Tutor iPad pairing QR | Show Tutor iPad pairing QR | - | estable | `exportar_y_compartir` | No |
 
-### Estudio PDF (14)
+### Estudio PDF (15)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
@@ -267,6 +272,7 @@
 | `pdf.pdf_annotations_mgr` | Gestor de anotaciones, marcadores, metadatos y adjuntos PDF... | Pdf annotations mgr | - | estable | `editar_contenido` | No |
 | `pdf.pdf_scroll_direction` | Alternar desplazamiento PDF vertical / horizontal | Pdf scroll direction | - | experimental | `editar_contenido` | No |
 | `pdf.scan_rectify_to_pdf` | Rectificar perspectiva de foto escaneada + OCR... | Scan rectify to pdf | - | experimental | `editar_contenido` | No |
+| `pdf.censurar_real` | Censurar texto sensible en PDF de forma real | Destructively redact sensitive PDF text | - | estable | `exportar_y_compartir` | Sí |
 
 ### General (4)
 
@@ -284,6 +290,15 @@
 | `tinta.herramienta.texto` | Herramienta: Caja de texto | Select Text box tool | `T` | estable | `cambiar_ajustes` | No |
 | `vista.toggle_ruler` | Mostrar / Ocultar regla graduada | Toggle ruler | - | estable | `cambiar_ajustes` | No |
 | `multimedia.global_screen_capture` | Capturar recorte de pantalla del escritorio... | Global screen capture | - | estable | `editar_contenido` | No |
+
+### IA (4)
+
+| ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
+|---|---|---|---|---|---|---|
+| `ia.crear_en_pagina` | Crear contenido en la página con IA | Create page content with AI | - | estable | `editar_contenido` | No |
+| `ia.agente_ejecutar` | Ejecutar tarea del agente en el cuaderno | Run autonomous notebook agent task | - | estable | `editar_contenido` | No |
+| `ia.agente_detener` | Detener agente de IA inmediatamente | Stop AI agent immediately | - | estable | `leer` | No |
+| `ia.agente_revertir` | Revertir todo lo hecho por el agente | Revert all AI agent edits | - | estable | `editar_contenido` | No |
 
 ### Interoperabilidad (23)
 
@@ -323,7 +338,7 @@
 | `menu.archivo` | Open File menu | Open File menu | - | estable | `leer` | No |
 | `menu.mas` | Open More tools menu | Open More tools menu | - | estable | `leer` | No |
 
-### Multimedia (9)
+### Multimedia (17)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
@@ -336,8 +351,16 @@
 | `multimedia.media_capture_frame` | Capturar fotograma actual de video al lienzo | Media capture frame | - | estable | `editar_contenido` | No |
 | `ia.gemini_enviar_enlace` | Enviar enlace web o YouTube seleccionado a Gemini Notebook... | Send link to Gemini Notebook | - | estable | `red_e_ia` | Sí |
 | `multimedia.textbox_url_to_linkcard` | Convertir enlace de texto en tarjeta interactiva | Textbox url to linkcard | - | estable | `editar_contenido` | No |
+| `youtube.abrir` | Abrir video en visor nativo de YouTube | Open video in native YouTube viewer | - | estable | `red_e_ia` | No |
+| `youtube.reproducir_pausar` | Reproducir o pausar video de YouTube | Play or pause YouTube video | - | estable | `editar_contenido` | No |
+| `youtube.ir_a_tiempo` | Saltar a un segundo exacto del video | Seek YouTube video timestamp | - | estable | `leer` | No |
+| `youtube.calidad` | Configurar calidad, códec o solo audio | Configure YouTube quality or audio-only | - | estable | `cambiar_ajustes` | No |
+| `youtube.velocidad` | Ajustar velocidad de YouTube sin cambiar tono | Set YouTube pitch-preserving speed | - | estable | `cambiar_ajustes` | No |
+| `youtube.bucle_ab` | Definir bucle A-B en video de estudio | Configure YouTube A-B study loop | - | estable | `cambiar_ajustes` | No |
+| `youtube.capturar_fotograma` | Capturar fotograma de YouTube al lienzo | Capture YouTube frame to canvas | - | estable | `editar_contenido` | No |
+| `youtube.buscar_transcripcion` | Buscar texto en subtítulos y transcripción | Search YouTube captions and transcript | - | estable | `leer` | No |
 
-### Objetos (32)
+### Objetos (37)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
@@ -373,8 +396,13 @@
 | `objeto.agregar_forma` | Insertar figura geométrica | Add geometric shape | - | estable | `editar_contenido` | No |
 | `objeto.mover` | Mover objeto | Move object | - | estable | `editar_contenido` | No |
 | `objeto.eliminar` | Eliminar objeto | Delete object | - | estable | `editar_contenido` | Sí |
+| `imagen.transformar` | Mover, redimensionar o rotar imagen | Move, resize or rotate image | - | estable | `editar_contenido` | No |
+| `imagen.recortar` | Recortar imagen sin perder el original | Non-destructive image crop | - | estable | `editar_contenido` | No |
+| `imagen.enderezar_pizarra` | Enderezar perspectiva de foto de pizarra | Rectify whiteboard perspective | - | estable | `editar_contenido` | No |
+| `imagen.filtrar_pizarra` | Limpiar luz y contraste de pizarra | Enhance whiteboard lighting | - | estable | `editar_contenido` | No |
+| `imagen.fijar_fondo` | Fijar o soltar imagen como fondo | Lock or unlock photo as background | - | estable | `editar_contenido` | No |
 
-### Paginas (7)
+### Paginas (9)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
@@ -385,6 +413,8 @@
 | `pagina.siguiente` | Go to next page | Go to next page | - | estable | `leer` | No |
 | `pagina.duplicar` | Duplicar página actual | Duplicate active page | - | estable | `editar_contenido` | No |
 | `pagina.reordenar` | Reordenar página | Reorder page | - | estable | `editar_contenido` | No |
+| `pagina.configurar_geometria` | Configurar tamaño y límites de hoja | Configure page geometry and limits | - | estable | `editar_contenido` | No |
+| `pagina.orientacion` | Cambiar orientación de la hoja | Switch page orientation | - | estable | `editar_contenido` | No |
 
 ### Papel (7)
 
@@ -454,15 +484,16 @@
 | `seguridad.modo_examen` | Activar / Desbloquear Modo Examen con PIN... | Toggle exam PIN lock | - | estable | `cuenta_y_seguridad` | Sí |
 | `seguridad.bloquear_nota` | Lock or unlock note with passphrase | Lock or unlock note with passphrase | - | estable | `cuenta_y_seguridad` | Sí |
 
-### Sincronización (3)
+### Sincronización (4)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
 | `cuaderno.folder_sync_3modes` | Sincronizar biblioteca (Subir/Reemplazar/Fusionar)... | Folder sync 3modes | - | estable | `organizar_biblioteca` | No |
 | `cuaderno.backup_restore_mgr` | Respaldar o restaurar biblioteca / nota individual... | Backup restore mgr | - | estable | `organizar_biblioteca` | No |
 | `estudio.auto_sync_watcher` | Configurar auto-sincronización cifrada por carpeta... | Auto sync watcher | - | estable | `editar_contenido` | No |
+| `sync.fusionar_crdt` | Fusionar operaciones de sincronización sin pérdida | Merge lossless CRDT sync operations | - | estable | `editar_contenido` | No |
 
-### Tinta (41)
+### Tinta (42)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
@@ -507,6 +538,7 @@
 | `tinta.tachar_para_borrar` | Tachar para borrar, solo tinta (activar o desactivar) | Toggle scribble-to-erase | - | estable | `cambiar_ajustes` | No |
 | `tinta.trazar` | Trazar línea de tinta vectorial | Draw vector ink stroke | - | estable | `editar_contenido` | No |
 | `tinta.lazo.recolorear` | Recolorear selección de lazo | Recolor lasso selection | - | estable | `editar_contenido` | No |
+| `tinta.anclar_objeto` | Anclar trazo de tinta a una imagen u objeto | Anchor ink stroke to object | - | estable | `editar_contenido` | No |
 
 ### Vista (23)
 
