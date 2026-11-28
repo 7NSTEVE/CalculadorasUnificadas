@@ -1879,36 +1879,35 @@ bool PdfWriter::ExportDocumentToBytes(
     pagesDict << "]>>";
     builder.SetObject(pagesRootId, pagesDict.str());
 
-    // Emit native PDF /Outlines bookmark tree (document outline items or per-page fallback)
+    // Emit native PDF /Outlines bookmark tree strictly when the document has bookmarks
     std::uint32_t outlinesRootId = 0;
-    if (!pageIds.empty()) {
+    if (!pageIds.empty() && !doc.Bookmarks().empty()) {
         struct BmEntry { std::string title; std::size_t pageIdx; };
         std::vector<BmEntry> bms;
         for (const auto& bm : doc.Bookmarks()) {
-            if (bm.pageIndex < pageIds.size()) bms.push_back({ bm.titleUtf8.empty() ? ("Pagina " + std::to_string(bm.pageIndex + 1)) : bm.titleUtf8, bm.pageIndex });
-        }
-        if (bms.empty()) {
-            for (std::size_t pi = 0; pi < pageIds.size(); ++pi) {
-                bms.push_back({ "Pagina " + std::to_string(pi + 1), pi });
+            if (bm.pageIndex < pageIds.size()) {
+                bms.push_back({ bm.titleUtf8.empty() ? ("Pagina " + std::to_string(bm.pageIndex + 1)) : bm.titleUtf8, bm.pageIndex });
             }
         }
-        outlinesRootId = builder.AllocId();
-        std::vector<std::uint32_t> bmIds;
-        bmIds.reserve(bms.size());
-        for (std::size_t i = 0; i < bms.size(); ++i) bmIds.push_back(builder.AllocId());
-        for (std::size_t i = 0; i < bms.size(); ++i) {
-            std::ostringstream ob;
-            ob << "<</Title " << EscapePdfLiteralString(bms[i].title) << " /Parent " << outlinesRootId << " 0 R "
-               << "/Dest [" << pageIds[bms[i].pageIdx] << " 0 R /Fit]";
-            if (i > 0) ob << " /Prev " << bmIds[i - 1] << " 0 R";
-            if (i + 1 < bms.size()) ob << " /Next " << bmIds[i + 1] << " 0 R";
-            ob << ">>";
-            builder.SetObject(bmIds[i], ob.str());
+        if (!bms.empty()) {
+            outlinesRootId = builder.AllocId();
+            std::vector<std::uint32_t> bmIds;
+            bmIds.reserve(bms.size());
+            for (std::size_t i = 0; i < bms.size(); ++i) bmIds.push_back(builder.AllocId());
+            for (std::size_t i = 0; i < bms.size(); ++i) {
+                std::ostringstream ob;
+                ob << "<</Title " << EscapePdfLiteralString(bms[i].title) << " /Parent " << outlinesRootId << " 0 R "
+                   << "/Dest [" << pageIds[bms[i].pageIdx] << " 0 R /Fit]";
+                if (i > 0) ob << " /Prev " << bmIds[i - 1] << " 0 R";
+                if (i + 1 < bms.size()) ob << " /Next " << bmIds[i + 1] << " 0 R";
+                ob << ">>";
+                builder.SetObject(bmIds[i], ob.str());
+            }
+            std::ostringstream oroot;
+            oroot << "<</Type /Outlines /First " << bmIds.front() << " 0 R /Last " << bmIds.back()
+                  << " 0 R /Count " << bmIds.size() << ">>";
+            builder.SetObject(outlinesRootId, oroot.str());
         }
-        std::ostringstream oroot;
-        oroot << "<</Type /Outlines /First " << bmIds.front() << " 0 R /Last " << bmIds.back()
-              << " 0 R /Count " << bmIds.size() << ">>";
-        builder.SetObject(outlinesRootId, oroot.str());
     }
 
     builder.FinalizeUnicodeFonts();
