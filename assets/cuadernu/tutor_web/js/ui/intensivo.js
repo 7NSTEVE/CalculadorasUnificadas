@@ -5,7 +5,7 @@
  */
 
 import { TintaTexto } from '../mate/tinta.js';
-import { pedir, urlApi } from '../nucleo/api.js';
+import { base, ficha, pedir, urlApi } from '../nucleo/api.js';
 import { aviso } from './avisos.js';
 
 function texto(txt, px = 17) {
@@ -14,14 +14,69 @@ function texto(txt, px = 17) {
   return t.el;
 }
 
+function documento(rotulo, url) {
+  const panel = document.createElement('details');
+  const etiqueta = document.createElement('summary');
+  etiqueta.textContent = rotulo;
+  const imagen = document.createElement('img');
+  imagen.alt = rotulo;
+  panel.addEventListener('toggle', () => {
+    if (panel.open && !imagen.getAttribute('src')) imagen.src = urlApi(url);
+  });
+  panel.append(etiqueta, imagen);
+  return panel;
+}
+
+function graficaDiagnostico() {
+  const g = document.createElement('div');
+  g.className = 'int-grafica';
+  g.innerHTML = `<svg viewBox="0 0 240 116" role="img" aria-label="Diagrama de presión y volumen. A está a la izquierda y B a la derecha sobre el mismo tramo horizontal.">
+    <path d="M36 16V91H219m-184-71 2-4 3 4m175 68 4 3-4 3" fill="none" stroke="currentColor"/>
+    <path d="M78 45H183" fill="none" stroke="var(--azul)" stroke-width="3"/>
+    <g fill="currentColor"><circle cx="78" cy="45" r="4"/><circle cx="183" cy="45" r="4"/>
+    <text x="16" y="23">p</text><text x="217" y="108">V</text><text x="73" y="34">A</text><text x="178" y="34">B</text></g>
+  </svg>`;
+  return g;
+}
+
 export class PanelIntensivo {
   constructor({ acciones }) {
     this.acciones = acciones;
     this.datos = null;
     this.dlg = null;
+    this.cola = Promise.resolve();
+    this.borradores = new Map();
+    this.apertura = 0;
+    window.addEventListener('pagehide', () => {
+      const headers = { 'Content-Type': 'application/json' };
+      if (ficha) headers['X-CuadernU-Token'] = ficha;
+      for (const cuerpo of this.borradores.values()) {
+        fetch(base + '/api/progreso', { method: 'POST', headers, keepalive: true,
+          body: JSON.stringify(cuerpo) }).catch(() => {});
+      }
+    });
     this.el = document.createElement('section');
     this.el.className = 'intensivo-panel';
     this.el.setAttribute('aria-label', 'Diagnóstico rápido y Minipruebas de 30 puntos');
+  }
+
+  _guardar(cuerpo) {
+    const operacion = this.cola.then(() => pedir('/api/progreso', { metodo: 'POST', cuerpo }));
+    this.cola = operacion.catch(() => {});
+    return operacion;
+  }
+
+  async _borrador(clave) {
+    const datos = this.borradores.get(clave);
+    if (!datos) return true;
+    try {
+      await this._guardar(datos);
+      if (this.borradores.get(clave) === datos) this.borradores.delete(clave);
+      return true;
+    } catch {
+      aviso('No pude guardar esa respuesta.', { mal: true });
+      return false;
+    }
   }
 
   async cargarYPintar() {
@@ -67,14 +122,14 @@ export class PanelIntensivo {
     bA.className = 'btn btn-principal';
     bA.dataset.intensivo = 'miniprueba-A';
     bA.textContent = 'Miniprueba A (60 min · 30 pts)';
-    bA.addEventListener('click', () => this.abrirMiniprueba('A'));
+    bA.addEventListener('click', () => this.acciones.minipruebaIntensiva('A'));
 
     const bB = document.createElement('button');
     bB.type = 'button';
     bB.className = 'btn btn-suave';
     bB.dataset.intensivo = 'miniprueba-B';
     bB.textContent = 'Miniprueba B (60 min · 30 pts)';
-    bB.addEventListener('click', () => this.abrirMiniprueba('B'));
+    bB.addEventListener('click', () => this.acciones.minipruebaIntensiva('B'));
 
     fila.append(bDiag, bA, bB);
 
@@ -91,7 +146,7 @@ export class PanelIntensivo {
     this.el.append(cab, fila);
   }
 
-  abrirDiagnostico() {
+  abrirDiagnostico({ tipo = '', parte = null, reloj = null } = {}) {
     if (!this.datos) return;
     if (this.dlg) this.dlg.remove();
     const dlg = document.createElement('dialog');
@@ -107,41 +162,51 @@ export class PanelIntensivo {
     cerrar.className = 'btn';
     cerrar.textContent = 'Cerrar';
     cerrar.addEventListener('click', () => dlg.close());
-    cab.append(tit, cerrar);
+    cab.append(tit);
+    if (reloj) cab.append(reloj());
+    cab.append(cerrar);
 
     const cuerpo = document.createElement('div');
     cuerpo.className = 'ciega-cuerpo';
 
-    let idx = Math.max(0, (this.datos.diagnostico.reactivos || []).findIndex((r) => r.elegida === undefined));
+    const esBase = tipo === 'base';
+    const ejemploSolo = esBase && parte === 0;
+    const inicio = tipo === 'diagnostico' && parte === 1 ? 3 : 0;
+    const fin = tipo === 'diagnostico' && parte === 0 ? 3 : this.datos.diagnostico.reactivos.length;
+    const pendiente = this.datos.diagnostico.reactivos.findIndex((q, i) => i >= inicio && i < fin && q.elegida === undefined);
+    let idx = esBase ? fin : Math.max(inicio, pendiente);
     const pintarPaso = () => {
       cuerpo.replaceChildren();
       const lista = this.datos.diagnostico.reactivos || [];
       const ref = this.datos.diagnostico.refuerzo;
-      const esRef = idx >= lista.length;
-      const q = esRef ? ref : lista[idx];
+      const esRef = esBase || (!tipo && idx >= lista.length);
+      const q = esRef ? ref : idx < fin ? lista[idx] : null;
       if (!q) {
         const fin = document.createElement('p');
-        fin.textContent = 'Diagnóstico completado. Ya puedes continuar con tu siguiente bloque del Sprint de 6 días.';
+        fin.textContent = 'Completaste las preguntas de este bloque.';
         cuerpo.appendChild(fin);
         return;
       }
 
       const badge = document.createElement('small');
       badge.className = 'ciega-nota';
-      badge.textContent = esRef ? 'Refuerzo corto sobre la primera dificultad detectada' : `Pregunta ${idx + 1} de ${lista.length}`;
+      badge.textContent = esRef ? (ejemploSolo ? 'Ejemplo básico' : 'Intento con otro dato') : `Pregunta ${idx + 1} de ${lista.length}`;
       cuerpo.appendChild(badge);
 
-      if (esRef && q.ejemplo) {
+      if (esRef && q.ejemplo && (ejemploSolo || !tipo)) {
         const ej = document.createElement('div');
         ej.className = 'ciega-enun';
-        ej.append(texto(`Ejemplo guía: ${q.ejemplo}`, 16));
+        ej.append(texto(q.ejemplo, 17));
         cuerpo.appendChild(ej);
       }
+      if (q.grafica) cuerpo.appendChild(graficaDiagnostico());
+      if (ejemploSolo) return;
 
       const preg = document.createElement('div');
       preg.className = 'ciega-enun';
       preg.appendChild(texto(q.pregunta, 19));
       cuerpo.appendChild(preg);
+      if (q.id.startsWith('formulario')) cuerpo.appendChild(documento('Hoja del primer parcial', '/api/formulario/p1/hoja.png'));
 
       const ops = document.createElement('div');
       ops.className = 'quiz';
@@ -158,15 +223,14 @@ export class PanelIntensivo {
           else if (oi === q.elegida) b.classList.add('mal');
         }
         b.addEventListener('click', async () => {
+          ops.querySelectorAll('button').forEach((x) => { x.disabled = true; });
           try {
-            const res = await pedir('/api/progreso', {
-              metodo: 'POST',
-              cuerpo: { tipo: 'intensivo', evento: 'diagnostico', id: q.id, opcion: oi },
-            });
+            const res = await this._guardar({ tipo: 'intensivo', evento: 'diagnostico', id: q.id, opcion: oi });
             if (res.diagnostico) this.datos.diagnostico = res.diagnostico;
             this._pintarResumen();
             pintarPaso();
           } catch {
+            ops.querySelectorAll('button').forEach((x) => { x.disabled = false; });
             aviso('No pude guardar esa respuesta.', { mal: true });
           }
         });
@@ -180,11 +244,11 @@ export class PanelIntensivo {
         cuerpo.appendChild(feed);
         const nav = document.createElement('div');
         nav.className = 'fila-botones';
-        if (idx < lista.length) {
+        if (!esRef) {
           const bSig = document.createElement('button');
           bSig.type = 'button';
           bSig.className = 'btn btn-principal';
-          bSig.textContent = idx + 1 < lista.length ? 'Siguiente pregunta' : 'Ir al refuerzo';
+          bSig.textContent = idx + 1 < fin ? 'Siguiente pregunta' : tipo ? 'Terminar preguntas' : 'Ir al refuerzo';
           bSig.addEventListener('click', () => { idx += 1; pintarPaso(); });
           nav.appendChild(bSig);
         }
@@ -200,18 +264,25 @@ export class PanelIntensivo {
     dlg.showModal();
   }
 
-  async abrirMiniprueba(forma = 'A') {
+  async abrirMiniprueba(forma = 'A', { parte = null, correccion = false, volverA = '', reloj = null } = {}) {
+    const intento = ++this.apertura;
     let ev;
     try {
+      await this.cola;
       ev = await pedir(`/api/intensivo/evaluacion/${encodeURIComponent(forma)}`, { tiempo: 20000 });
     } catch {
       aviso(`No pude abrir la Miniprueba ${forma}.`, { mal: true });
       return;
     }
-    this._mostrarMiniprueba(ev);
+    if (intento !== this.apertura) return;
+    if (correccion && !ev.entregada) {
+      aviso('Entregá el intento para abrir la corrección.');
+      return;
+    }
+    this._mostrarMiniprueba(ev, { parte, volverA, reloj });
   }
 
-  _mostrarMiniprueba(ev) {
+  _mostrarMiniprueba(ev, { parte, volverA, reloj }) {
     if (this.dlg) this.dlg.remove();
     const dlg = document.createElement('dialog');
     dlg.className = 'visor visor-ciega mini-prueba';
@@ -221,34 +292,57 @@ export class PanelIntensivo {
     const cab = document.createElement('div');
     cab.className = 'visor-form-cab';
     const tit = document.createElement('strong');
-    tit.textContent = `Miniprueba ${ev.id} · 60 min · ${ev.puntos}/${ev.maximo} pts`;
+    const esMiniprueba = ev.id === 'A' || ev.id === 'B';
+    tit.textContent = esMiniprueba ? `Miniprueba ${ev.id} · ${parte === null ? '60 min' : `bloque ${parte + 1} de 4`}` : 'Práctica independiente';
     const cerrar = document.createElement('button');
     cerrar.type = 'button';
     cerrar.className = 'btn';
     cerrar.textContent = 'Cerrar';
     cerrar.addEventListener('click', () => dlg.close());
-    cab.append(tit, cerrar);
+    cab.append(tit);
+    if (reloj) cab.append(reloj());
+    cab.append(cerrar);
 
     const cuerpo = document.createElement('div');
     cuerpo.className = 'ciega-cuerpo';
 
     const avisoModo = document.createElement('p');
     avisoModo.className = 'ciega-nota';
-    avisoModo.textContent = ev.entregada
-      ? `Entregada. Puntaje actual: ${ev.puntos} de ${ev.maximo} puntos (selecciones 2 pts; desarrollos 2 planteo + 4 desarrollo + 2 resultado/unidades).`
-      : 'Soluciones y pistas cerradas hasta entregar. Usa las hojas oficiales y tu calculadora.';
-    cuerpo.appendChild(avisoModo);
+    const puntajes = document.createElement('ul');
+    puntajes.className = 'int-puntajes';
+    const actualizarPuntaje = () => {
+      const estado = ev.vistas.length ? 'Repaso con ejercicios conocidos' : 'Intento independiente';
+      avisoModo.textContent = ev.entregada
+        ? `${estado} · ${ev.puntos}/${ev.maximo} puntos${ev.corregida ? '' : ' · Falta corregir los desarrollos'}`
+        : 'Soluciones y pistas cerradas hasta entregar. Usá las hojas oficiales y tu calculadora.';
+      puntajes.hidden = !ev.corregida || !esMiniprueba || parte !== null;
+      if (!puntajes.hidden) {
+        puntajes.replaceChildren(...[1, 2, 3].map((parcial) => {
+          const li = document.createElement('li');
+          const puntos = ev.items.filter((q) => q.parcial === parcial).reduce((suma, q) => {
+            return suma + (q.criterios ? q.criterios.reduce((a, n) => a + n, 0) : q.entrada === q.correcta ? 2 : 0);
+          }, 0);
+          li.textContent = `Parcial ${parcial} · ${puntos}/10`;
+          return li;
+        }));
+      }
+    };
+    actualizarPuntaje();
+    cuerpo.append(avisoModo, puntajes);
 
     if (Array.isArray(ev.vistas) && ev.vistas.length) {
       const av = document.createElement('p');
       av.className = 'ciega-nota';
-      av.textContent = `Nota: ya habías abierto ${ev.vistas.length} de estos ejercicios antes, por lo que cuentan como repaso.`;
+      av.textContent = `${ev.vistas.length} ${ev.vistas.length === 1 ? 'ejercicio conocido' : 'ejercicios conocidos'}. Este intento cuenta como repaso.`;
       cuerpo.appendChild(av);
     }
 
-    (ev.items || []).forEach((q, idx) => {
+    const editables = new Set();
+    ev.items.forEach((q, idx) => {
+      if (parte !== null && (parte === 0 ? idx > 2 : idx !== parte + 2)) return;
       const card = document.createElement('section');
       card.className = 'seccion';
+      card.dataset.reactivo = q.id;
       const h = document.createElement('h3');
       h.textContent = `${idx + 1}. Parcial ${q.parcial} · ${q.inciso ? `Desarrollo inciso ${q.inciso.toUpperCase()} (8 pts)` : 'Selección (2 pts)'}`;
       card.appendChild(h);
@@ -256,9 +350,19 @@ export class PanelIntensivo {
       if (q.pide) {
         const pd = document.createElement('p');
         pd.className = 'ciega-nota';
-        pd.appendChild(texto(`**Consigna:** ${q.pide}`, 15));
+        pd.appendChild(texto(q.pide, 17));
         card.appendChild(pd);
       }
+      const recursos = document.createElement('div');
+      recursos.className = 'int-recursos';
+      if (q.recorte?.url) recursos.append(documento('Ver enunciado original', q.recorte.url));
+      if (q.formulario?.hoja_url) recursos.append(documento(`Hoja del parcial ${q.parcial}`, q.formulario.hoja_url));
+      if (recursos.childElementCount) card.append(recursos);
+      const clave = `${ev.id}:${idx}`;
+      const respuesta = (entrada) => {
+        this.borradores.set(clave, { tipo: 'intensivo', evento: 'respuesta', id: ev.id, i: idx, entrada });
+        editables.add(clave);
+      };
 
       if (!q.inciso && q.opciones) {
         const ops = document.createElement('div');
@@ -273,14 +377,11 @@ export class PanelIntensivo {
           b.setAttribute('aria-pressed', String(q.entrada === L));
           b.innerHTML = `<span class="opcion-letra">${L}</span>`;
           b.appendChild(texto(val, 15));
-          b.addEventListener('click', async () => {
-            q.entrada = L;
+          b.addEventListener('click', () => {
             ops.querySelectorAll('.opcion').forEach((x) => x.setAttribute('aria-pressed', 'false'));
             b.setAttribute('aria-pressed', 'true');
-            await pedir('/api/progreso', {
-              metodo: 'POST',
-              cuerpo: { tipo: 'intensivo', evento: 'respuesta', id: ev.id, i: idx, entrada: L },
-            }).catch(() => {});
+            respuesta(L);
+            this._borrador(clave);
           });
           ops.appendChild(b);
         }
@@ -297,15 +398,13 @@ export class PanelIntensivo {
         ta.rows = 3;
         ta.className = 'ciega-inp';
         ta.style.width = '100%';
-        ta.value = q.entrada || '';
+        ta.value = this.borradores.get(clave)?.entrada ?? q.entrada ?? '';
         ta.disabled = Boolean(ev.entregada);
-        ta.placeholder = 'Escribe tu planteo, resultado numérico, signo y unidades…';
-        ta.addEventListener('change', () => {
-          pedir('/api/progreso', {
-            metodo: 'POST',
-            cuerpo: { tipo: 'intensivo', evento: 'respuesta', id: ev.id, i: idx, entrada: ta.value },
-          }).catch(() => {});
-        });
+        ta.maxLength = 2400;
+        ta.setAttribute('aria-label', `Tu respuesta al reactivo ${idx + 1}`);
+        ta.placeholder = 'Escribí el planteo, la cuenta, el signo y las unidades.';
+        ta.addEventListener('input', () => respuesta(ta.value));
+        ta.addEventListener('change', () => this._borrador(clave));
         card.appendChild(ta);
 
         if (ev.entregada && q.rubrica) {
@@ -316,60 +415,102 @@ export class PanelIntensivo {
             texto(`**Desarrollo (0–4):** ${q.rubrica.desarrollo}`, 15),
             texto(`**Resultado esperado (0–2):** ${(q.rubrica.resultado || []).join(' · ')}`, 15),
           );
-          const vals = Array.isArray(q.criterios) ? [...q.criterios] : [0, 0, 0];
           const filaRub = document.createElement('div');
           filaRub.className = 'rubrica-fila';
-          const selects = [['Planteo', 2], ['Desarrollo', 4], ['Resultado/u', 2]].map(([lbl, max], ci) => {
+          const guardar = document.createElement('button');
+          guardar.type = 'button';
+          guardar.className = 'btn btn-suave';
+          guardar.textContent = 'Guardar puntaje';
+          const selects = [['Planteo', 2], ['Desarrollo', 4], ['Resultado y unidades', 2]].map(([lbl, max], ci) => {
             const lab = document.createElement('label');
-            lab.textContent = `${lbl}: `;
+            lab.textContent = lbl;
             const sel = document.createElement('select');
+            sel.append(new Option('Elegí', '', !q.criterios, !q.criterios));
             for (let v = 0; v <= max; v += 1) {
               const o = document.createElement('option');
-              o.value = String(v); o.textContent = `${v}/${max}`; o.selected = vals[ci] === v;
+              o.value = String(v); o.textContent = `${v}/${max}`; o.selected = q.criterios?.[ci] === v;
               sel.appendChild(o);
             }
-            sel.addEventListener('change', async () => {
-              vals[ci] = Number(sel.value);
-              await pedir('/api/progreso', {
-                metodo: 'POST',
-                cuerpo: { tipo: 'intensivo', evento: 'rubrica', id: ev.id, i: idx, criterios: vals },
-              }).catch(() => {});
-              this.abrirMiniprueba(ev.id);
-            });
+            sel.addEventListener('change', () => { guardar.disabled = selects.some((s) => s.value === ''); });
             lab.appendChild(sel);
             filaRub.appendChild(lab);
             return sel;
           });
-          void selects;
+          guardar.disabled = true;
+          guardar.addEventListener('click', async () => {
+            guardar.disabled = true;
+            try {
+              const criterios = selects.map((s) => Number(s.value));
+              await this._guardar({ tipo: 'intensivo', evento: 'rubrica', id: ev.id, i: idx, criterios });
+              ev.puntos += criterios.reduce((a, n) => a + n, 0) - (q.criterios?.reduce((a, n) => a + n, 0) || 0);
+              q.criterios = criterios;
+              ev.corregida = ev.items.every((item) => !item.inciso || item.criterios);
+              actualizarPuntaje();
+            } catch {
+              guardar.disabled = false;
+              aviso('No pude guardar el puntaje.', { mal: true });
+            }
+          });
+          filaRub.append(guardar);
           const bAbrir = document.createElement('button');
           bAbrir.type = 'button';
           bAbrir.className = 'btn btn-suave';
-          bAbrir.textContent = 'Abrir solución en pizarra 3D';
-          bAbrir.addEventListener('click', () => { dlg.close(); this.acciones.abrir(q.id, { corte: '20.5' }); });
+          bAbrir.textContent = 'Abrir solución en la pizarra';
+          bAbrir.addEventListener('click', () => { dlg.close(); this.acciones.abrir(q.id, { corte: '20.5', volverA }); });
           rub.append(filaRub, bAbrir);
           card.appendChild(rub);
         }
       }
+      if (!ev.entregada) {
+        const marca = document.createElement('input');
+        marca.type = 'checkbox';
+        marca.checked = ev.vistas.includes(q.id);
+        marca.disabled = marca.checked;
+        const etiqueta = document.createElement('label');
+        etiqueta.className = 'int-conocida';
+        etiqueta.append(marca, 'Ya vi la solución');
+        marca.addEventListener('change', async () => {
+          marca.disabled = true;
+          try {
+            await this._guardar({ tipo: 'intensivo', evento: 'conocida', id: ev.id, i: idx });
+            ev.vistas.push(q.id);
+            etiqueta.lastChild.textContent = 'Cuenta como repaso';
+          } catch {
+            marca.disabled = false;
+            marca.checked = false;
+            aviso('No pude guardar que ya conocías la solución.', { mal: true });
+          }
+        });
+        card.append(etiqueta);
+      }
       cuerpo.appendChild(card);
     });
 
-    if (!ev.entregada) {
+    if (!ev.entregada && (parte === null || parte === 3)) {
       const bEnt = document.createElement('button');
       bEnt.type = 'button';
       bEnt.className = 'btn btn-principal';
-      bEnt.textContent = `Entregar Miniprueba ${ev.id} y abrir rúbrica 2+4+2`;
+      bEnt.textContent = esMiniprueba ? `Entregar miniprueba ${ev.id}` : 'Entregar intento';
       bEnt.addEventListener('click', async () => {
-        await pedir('/api/progreso', {
-          metodo: 'POST',
-          cuerpo: { tipo: 'intensivo', evento: 'entregar', id: ev.id },
-        });
-        this.abrirMiniprueba(ev.id);
+        bEnt.disabled = true;
+        try {
+          const guardados = await Promise.all([...this.borradores.keys()].filter((k) => k.startsWith(ev.id + ':')).map((k) => this._borrador(k)));
+          if (guardados.some((ok) => !ok)) return;
+          await this._guardar({ tipo: 'intensivo', evento: 'entregar', id: ev.id });
+          this.abrirMiniprueba(ev.id, { parte, volverA, reloj });
+        } catch {
+          aviso('No pude entregar el intento.', { mal: true });
+        } finally { bEnt.disabled = false; }
       });
       cuerpo.appendChild(bEnt);
     }
 
     dlg.append(cab, cuerpo);
-    dlg.addEventListener('close', () => { dlg.remove(); if (this.dlg === dlg) this.dlg = null; });
+    dlg.addEventListener('close', () => {
+      for (const clave of editables) this._borrador(clave);
+      dlg.remove();
+      if (this.dlg === dlg) this.dlg = null;
+    });
     document.body.appendChild(dlg);
     this.dlg = dlg;
     dlg.showModal();

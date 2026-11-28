@@ -206,7 +206,7 @@ export class Reproductor {
     bus.emit('leccion:abierta', lec);
     await this.enun.lista;
     if (gen !== this.gen) return;
-    this.irA(Math.max(0, Math.min(desde, lec.pasos.length - 1)), { reproducir });
+    this.irA(Math.max(0, Math.min(desde, lec.pasos.length - 1)), { reproducir, completar: !reproducir && lec.soloLocal });
   }
 
   soltar() {
@@ -289,7 +289,7 @@ export class Reproductor {
     try { for (const o of obras) o.completar(); } finally { this._pintando = false; }
   }
 
-  async irA(i, { reproducir = true } = {}) {
+  async irA(i, { reproducir = true, completar = false } = {}) {
     if (!this.lec || i < 0 || i >= this.total) return;
     this.cortarMini();
     const gen = (this.gen += 1);
@@ -325,9 +325,19 @@ export class Reproductor {
     bus.emit('leccion:paso', { i, total: this.total, paso, lec: this.lec });
     this.tablero.seguir(this.vista.el);
     this._guardar(false);
-    if (i + 1 < this.total) setTimeout(() => { if (gen === this.gen) prepararVoz(this.lec.pasos[i + 1], false); }, 350);
+    if (!this.lec.soloLocal && i + 1 < this.total) {
+      setTimeout(() => { if (gen === this.gen) prepararVoz(this.lec.pasos[i + 1], false); }, 350);
+    }
 
-    if (!reproducir) { this._estado('pausado'); return; }
+    if (!reproducir) {
+      if (completar) {
+        this._pintando = true;
+        try { for (const obra of this.obras) obra.completar(); }
+        finally { this._pintando = false; }
+      }
+      this._estado('pausado');
+      return;
+    }
     this._estado('cargando');
     const voz = await crearVoz(paso, this._vozDeLeccion());
     if (gen !== this.gen) { voz.soltar(); return; }
@@ -337,7 +347,8 @@ export class Reproductor {
 
   /** Una sola voz por lección: si empezó con una, no cambia de persona a media explicación. */
   _vozDeLeccion() {
-    return { motor: this.motorLec === 'local' ? 'local' : 'auto', paciencia: this.motorLec === 'nube' ? 11000 : 9500 };
+    return { motor: this.motorLec === 'local' ? 'local' : 'auto', paciencia: this.motorLec === 'nube' ? 11000 : 9500,
+      soloLocal: Boolean(this.lec?.soloLocal) };
   }
 
   _recordarMotor(voz) {
@@ -357,7 +368,7 @@ export class Reproductor {
       const pos = this.pos || 0;
       bus.emit('aviso', { texto: 'Se cortó el audio; sigo con la voz de Windows.' });
       this.motorLec = 'local';
-      crearVoz({ ...paso }, { paciencia: 0, motor: 'local' }).then((v) => { if (gen !== this.gen) { v.soltar(); return; } this.voz = v; v.iniciar().then(() => v.irA(pos)); });
+      crearVoz(paso, { ...this._vozDeLeccion(), paciencia: 0 }).then((v) => { if (gen !== this.gen) { v.soltar(); return; } this.voz = v; v.iniciar().then(() => v.irA(pos)); });
     };
     try {
       await voz.iniciar();
@@ -585,7 +596,8 @@ export class Reproductor {
     const ctrl = { vivo: true, cortar() { this.vivo = false; if (this.voz) this.voz.soltar(); } };
     this._mini = ctrl;
     const obras = this._armarObras(mini, vista);
-    const voz = await crearVoz(mini, { ...this._vozDeLeccion(), soloLocal: mini.soloLocal });
+    const opt = this._vozDeLeccion();
+    const voz = await crearVoz(mini, { ...opt, soloLocal: mini.soloLocal || opt.soloLocal });
     ctrl.voz = voz;
     if (!ctrl.vivo) { voz.soltar(); return vista; }
     try { await voz.iniciar(); } catch { /* sin sonido: se escribe igual */ }

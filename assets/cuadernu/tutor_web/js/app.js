@@ -13,6 +13,7 @@ import { Inicio } from './ui/inicio.js';
 import { Biblioteca } from './ui/biblioteca.js';
 import { EstudioFormulario } from './ui/formulario_estudio.js';
 import { PreparacionExamenes } from './ui/preparacion.js';
+import { AgendaIntensiva } from './ui/agenda_intensiva.js';
 import { armarAjustes } from './ui/ajustes.js';
 import { banco, cargarBanco, idDeTexto, siguienteDe, textoFuente } from './ui/banco.js';
 import { ponerCierre, ponerPregunta } from './ui/cierre.js';
@@ -57,13 +58,23 @@ function alternarEnfoque() {
 }
 
 function verVista(v) {
+  if (v !== 'intensivo' && (v !== 'pizarra' || contextoAtencion.volverA !== 'intensivo')) agenda.salir();
+  if (v !== 'pizarra') lateral.visual?.pausar();
   vista = v;
   document.body.dataset.vista = v;
   $('vista-inicio').hidden = v !== 'inicio';
   $('vista-biblioteca').hidden = v !== 'biblioteca';
   $('vista-formulario').hidden = v !== 'formulario';
   $('vista-preparacion').hidden = v !== 'preparacion';
+  $('vista-intensivo').hidden = v !== 'intensivo';
   $('vista-pizarra').hidden = v !== 'pizarra';
+  const enBloque = v === 'pizarra' && contextoAtencion.volverA === 'intensivo';
+  const reloj = $('reloj-intensivo-pizarra');
+  reloj.hidden = !enBloque;
+  if (enBloque && reloj.childElementCount === 0) reloj.append(agenda.controlReloj());
+  if (!enBloque) reloj.replaceChildren();
+  $('btn-inicio').setAttribute('aria-label', enBloque ? 'Volver al bloque' : 'Volver al inicio');
+  $('btn-inicio').title = enBloque ? 'Volver al bloque' : 'Inicio';
   $('transporte').hidden = v !== 'pizarra' || !rep.lec;
   $('progreso').hidden = v !== 'pizarra' || !rep.lec || rep.total < 2;
   aplicarEnfoque();
@@ -75,7 +86,7 @@ function verVista(v) {
         ? 'Estudio del formulario oficial'
         : v === 'preparacion'
           ? 'Preparación Extraordinario y Reposición'
-          : 'Pizarra del profesor';
+          : v === 'intensivo' ? 'Intensivo de reposición' : 'Pizarra del profesor';
     $('subtitulo-barra').textContent = '';
     $('subtitulo').hidden = true;
   }
@@ -85,6 +96,10 @@ function aInicio() {
   if (rep.estado === 'hablando') rep.pausar();
   rep.cortarMini();
   asistente.callar();
+  if (vista === 'pizarra' && contextoAtencion.volverA === 'intensivo') {
+    agenda.regresar();
+    return;
+  }
   inicio.pintar();
   verVista('inicio');
 }
@@ -102,24 +117,28 @@ function aPizarra() {
 /** De dónde se abrió la lección: la meta del plan («meta_1_linea») y a dónde volver. */
 let contextoAtencion = { id: '', meta: '', corte: '', volverA: '' };
 
-async function abrirLeccion(id, { desde = 0, corte = '', meta = '', volverA = '' } = {}) {
+async function abrirLeccion(id, { desde = 0, corte = '', meta = '', volverA = '', reproducir = volverA !== 'intensivo' } = {}) {
   asistente.callar();
   contextoAtencion = { id, meta, corte, volverA };
   try {
     const qs = corte ? `?corte=${encodeURIComponent(corte)}` : '';
     const lec = await pedir(`/api/banco/${encodeURIComponent(id)}${qs}`, { tiempo: 20000 });
+    if (volverA === 'intensivo') lec.soloLocal = true;
     aPizarra();
-    await rep.cargar(lec, { desde });
+    await rep.cargar(lec, { desde, reproducir });
     $('transporte').hidden = false;
     $('progreso').hidden = rep.total < 2;
     ayuda.actualizar();
+    return true;
   } catch (err) {
     aviso(err.estado === 404 ? `${id} todavía no está en el banco.` : 'No pude abrir la lección. Revisa que el motor siga abierto.', { mal: true });
+    return false;
   }
 }
 
 /** Abre una lección ya armada (la de la IA o la de un documento). */
 async function abrirLeccionSuelta(lec, opt = {}) {
+  contextoAtencion = { id: '', meta: '', corte: '', volverA: '' };
   aPizarra();
   await rep.cargar(lec, opt);
   $('transporte').hidden = false;
@@ -144,6 +163,7 @@ function textoPlano(t) {
  * Si no: a la siguiente de la ruta o del banco, sin entrar a temas fuera del corte.
  */
 function siguienteTras(lec) {
+  if (contextoAtencion.volverA === 'intensivo') return { texto: 'Volver al bloque', abrir: aInicio };
   if (contextoAtencion.volverA === 'preparacion') {
     const r = preparacion.siguienteTras(lec.origenVariante || lec.id);
     if (r && r.it) {
@@ -181,6 +201,9 @@ const acciones = {
   inicio: aInicio,
   biblioteca: aBiblioteca,
   pizarra: aPizarra,
+  hoyIntensivo: (hero) => agenda.hoy(hero),
+  verAgendaIntensiva: () => verVista('intensivo'),
+  minipruebaIntensiva: (forma) => agenda.abrirForma(forma),
   adjuntar: () => $('archivo').click(),
   // El simulacro se dibuja en la vista de inicio: hay que mostrarla aunque se pida desde el banco o la pizarra
   simulacro: () => {
@@ -245,6 +268,7 @@ const lapiz = new Lapiz({ tablero, rep, asistente, acciones, svg: $('capa-lapiz'
 const simulacro = new Simulacro({ el: $('vista-inicio'), acciones });
 // Preparación va antes que el Inicio: el Inicio «Hoy» le pide el siguiente ejercicio del plan
 const preparacion = new PreparacionExamenes({ el: $('vista-preparacion'), acciones });
+const agenda = new AgendaIntensiva($('vista-intensivo'), acciones, preparacion.intensivo);
 const inicio = new Inicio($('vista-inicio'), acciones, preparacion);
 const biblioteca = new Biblioteca($('vista-biblioteca'), acciones);
 const estudioFormulario = new EstudioFormulario({ el: $('vista-formulario'), acciones });
@@ -252,6 +276,32 @@ const practicaCiega = new PracticaCiega({ acciones });
 const memoriaViva = new MemoriaViva({ contenedor: $('tablero'), acciones, lateral });
 armarAjustes($('ajustes'), acciones);
 bus.on('formulario:estudiar', ({ celdaId = null, modo = null, parcial = null } = {}) => acciones.estudiarFormulario(celdaId, modo, parcial));
+bus.on('apoyo:enunciado', ({ id }) => {
+  if (rep.lec?.id !== id) return;
+  lateral.ver('enunciado');
+  lateral.abrir(true, { foco: true });
+});
+bus.on('apoyo:dato', ({ id, dato }) => {
+  if (rep.lec?.id !== id) return;
+  if (lateral.esCajon) lateral.plegar({ devolverFoco: true });
+  rep.senalarOrigen({ tipo: 'enunciado', dato_id: dato });
+});
+bus.on('apoyo:paso', ({ id, n }) => {
+  if (rep.lec?.id !== id) return;
+  const i = rep.lec.pasos.findIndex((p) => p.n === n);
+  if (i < 0) return;
+  if (lateral.visual) {
+    lateral.cerrarVisualAmpliado();
+    lateral.visual.verPasoActual?.();
+  }
+  rep.irA(i, { reproducir: false, completar: true });
+  if (lateral.esCajon) lateral.plegar({ devolverFoco: true });
+});
+bus.on('intensivo:tiempo', () => {
+  if (rep.estado === 'hablando') rep.pausar();
+  rep.cortarMini();
+  aviso('Terminó el bloque. Podés volver para guardar el resultado.');
+});
 
 /* ------------------------------------------------------------------ estado de la lección */
 
@@ -495,4 +545,4 @@ const pedida = new URLSearchParams(window.location.search).get('leccion');
 })();
 
 /* Gancho de pruebas: no se usa en la aplicación */
-window.__tutor = { rep, tablero, lateral, lapiz, material, asistente, banco, acciones, ajustes, bus, aplicarTema, estudioFormulario, preparacion, ayuda, memoriaViva, practicaCiega };
+window.__tutor = { rep, tablero, lateral, lapiz, material, asistente, banco, acciones, ajustes, bus, aplicarTema, estudioFormulario, preparacion, agenda, ayuda, memoriaViva, practicaCiega };

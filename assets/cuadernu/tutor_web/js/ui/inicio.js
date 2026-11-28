@@ -106,11 +106,12 @@ export class Inicio {
 
     if (banco.listo) {
       const plan = planActual();
+      this.el.dataset.plan = plan;
       caja.appendChild(this._selectorPlan(plan));
       const repasoBox = document.createElement('div');
       repasoBox.className = 'hoy-repaso-slot';
       caja.appendChild(repasoBox);
-      this._llenarRepaso(gen, repasoBox);
+      if (plan !== 'sprint6') this._llenarRepaso(gen, repasoBox);
       const hero = document.createElement('div');
       hero.className = 'hoy-hero';
       caja.appendChild(hero);
@@ -182,8 +183,7 @@ export class Inicio {
 
   async _llenarHero(gen, hero, plan, rutasEl) {
     if (plan === 'sprint6') {
-      const b = boton('accion-grande', `<span><strong>Sprint 6 días desde cero (0 → 100 % Reposición)</strong><small>Micro-bloques de 10–15 min: bases, modelos 3D, práctica sin ver y 2 simulacros</small></span>${svg(ICO.seguir)}`, () => this.acciones.preparacion('sprint6'));
-      hero.replaceChildren(b);
+      await this.acciones.hoyIntensivo(hero);
       return;
     }
     if (plan === 'rutas') {

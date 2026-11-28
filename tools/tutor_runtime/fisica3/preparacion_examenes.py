@@ -814,10 +814,9 @@ def preparacion_completa() -> Dict[str, Any]:
         })
 
     _CACHE_PREP["sprint_6_dias"] = {
-        "titulo": "Sprint 6 Días desde Cero · 0 → 100 % Reposición FI2103",
+        "titulo": "Banco complementario del intensivo de reposición FI2103",
         "descripcion": (
-            "Ruta intensiva para pasos muy cortos (< 1 semana): arranca desde cero con bases rápidas y modelos 3D "
-            "para los 3 Parciales, activa práctica «sin ver» en cada arquetipo y cierra con simulacros completos."
+            "Ejercicios y lecciones de los tres parciales para consultar mientras avanzás en el calendario de Hoy."
         ),
         "examenes": ["Bases", "Teoría", "26-I-R", "25-II-R", "24-II-R", "24-I-R", "26-II-1O", "26-II-1E", "26-II-2O", "26-II-2E", "26-II-O"],
         "total": sum(len(b["items"]) for b in bloques_sprint6),

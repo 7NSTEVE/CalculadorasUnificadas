@@ -75,7 +75,9 @@ class Progreso:
     def anota(self, id: str, paso: int, total: int, hecha: bool) -> Dict[str, Any]:
         with self._c:
             e = self.datos["lecciones"].setdefault(id, {"paso": 0, "total": total, "hecha": False, "veces": 0})
+            maximo_anterior = e.get("paso_maximo", e.get("paso", 0))
             e["paso"] = max(0, min(int(paso), max(1, int(total))))
+            e["paso_maximo"] = max(maximo_anterior, e["paso"])
             e["total"] = int(total)
             e["cuando"] = int(time.time())
             if hecha:

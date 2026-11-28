@@ -30,6 +30,13 @@ if str(REPO_ROOT) not in sys.path:
 from tools.tutor_runtime.server import create_app  # noqa: E402
 
 CAPTURAS_DIR = REPO_ROOT / "build" / "tutor_3d_audit"
+_SIN_NARRACION = """
+try {
+  const clave = 'tutor.ajustes.v2';
+  const ajustes = JSON.parse(localStorage.getItem(clave) || '{}');
+  localStorage.setItem(clave, JSON.stringify({ ...ajustes, narracion: false }));
+} catch {}
+"""
 
 
 def _puerto_libre() -> int:
@@ -79,12 +86,13 @@ class TestTutor3DPlaywright(unittest.TestCase):
                 args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
             )
             ctx = browser.new_context(viewport={"width": 1366, "height": 860}, device_scale_factor=1.5)
+            ctx.add_init_script(_SIN_NARRACION)
             page = ctx.new_page()
             page.on("pageerror", lambda exc: errores_js.append(f"pageerror: {exc}"))
             page.on("console", lambda msg: errores_js.append(f"console.{msg.type}: {msg.text}") if msg.type == "error" else None)
             page.on("request", lambda req: externas.append(req.url) if not req.url.startswith((f"http://127.0.0.1:{self.port}", "data:", "blob:")) else None)
 
-            page.goto(url, wait_until="domcontentloaded")
+            page.goto(url, wait_until="commit", timeout=45000)
             page.wait_for_function("() => window.__tutor && window.__tutor.banco && window.__tutor.banco.listo", timeout=30000)
 
             # 1. Portada «Hoy» con cuenta regresiva y plan Sprint 6 días
@@ -222,6 +230,8 @@ class TestTutor3DPlaywright(unittest.TestCase):
             page.wait_for_selector(".intensivo-panel button[data-intensivo='miniprueba-A']", timeout=10000)
             page.screenshot(path=str(CAPTURAS_DIR / "07_sprint_6_dias.png"))
             page.locator(".intensivo-panel button[data-intensivo='miniprueba-A']").click()
+            page.wait_for_selector("#vista-intensivo [data-bloque='5-5']", timeout=12000)
+            page.get_by_role("button", name="Abrir enunciado", exact=True).click()
             page.wait_for_selector("dialog.mini-prueba[open]", timeout=8000)
             self.assertIn("Soluciones y pistas cerradas", page.locator("dialog.mini-prueba").inner_text())
             page.screenshot(path=str(CAPTURAS_DIR / "13_miniprueba_a_oculta.png"))
@@ -305,6 +315,7 @@ class TestTutor3DPlaywright(unittest.TestCase):
                 args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
             )
             ctx = browser.new_context(viewport={"width": 1366, "height": 860}, device_scale_factor=1)
+            ctx.add_init_script(_SIN_NARRACION)
             ctx.add_init_script(self._JS_AYUDA)
             page = ctx.new_page()
             page.on("pageerror", lambda exc: errores_js.append(f"pageerror: {exc}"))
@@ -492,6 +503,7 @@ class TestTutor3DPlaywright(unittest.TestCase):
 
             # R6: con «menos movimiento» no hay animación (el botón avanza un paso fijo)
             ctx_rm = browser.new_context(viewport={"width": 1366, "height": 860}, reduced_motion="reduce")
+            ctx_rm.add_init_script(_SIN_NARRACION)
             ctx_rm.add_init_script(self._JS_AYUDA)
             pg = ctx_rm.new_page()
             pg.goto(url, wait_until="domcontentloaded")
@@ -511,6 +523,7 @@ class TestTutor3DPlaywright(unittest.TestCase):
 
             # R10: sin WebGL, el panel muestra el dibujo 2D de la lección
             ctx_sin = browser.new_context(viewport={"width": 1366, "height": 860})
+            ctx_sin.add_init_script(_SIN_NARRACION)
             ctx_sin.add_init_script("""
               const orig = HTMLCanvasElement.prototype.getContext;
               HTMLCanvasElement.prototype.getContext = function (tipo, ...r) {

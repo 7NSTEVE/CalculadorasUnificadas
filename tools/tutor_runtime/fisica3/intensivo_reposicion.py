@@ -89,6 +89,7 @@ _DIAS = (
         _evaluar("retencion", "Comprobá qué recordás de conducción", "Intentá una pared compuesta y anotá lo que queda pendiente."),
     )),
 )
+_BLOQUES = {f"{i + 1}-{k + 1}": b for i, (_, _, bs) in enumerate(_DIAS) for k, b in enumerate(bs)}
 
 # En diagnóstico se devuelve la solución del reactivo después del intento.
 _BASES = (
@@ -218,6 +219,16 @@ def _pregunta(prueba, i, datos, documentos):
     return r
 
 
+def _vio_solucion(id, progreso):
+    if progreso.get("hecha"):
+        return True
+    paso = progreso.get("paso_maximo", progreso.get("paso", 0))
+    if not isinstance(paso, int) or paso < 1:
+        return False
+    return any(not p["titulo"].casefold().startswith(("datos:", "qué nos dan"))
+               for p in registro.obtener(id).a_json()["pasos"][:paso + 1])
+
+
 def evaluacion(id, estado, lecciones, documentos=None):
     if id not in _PRUEBAS:
         raise KeyError(id)
@@ -232,10 +243,9 @@ def evaluacion(id, estado, lecciones, documentos=None):
         if q.get("criterios") is not None:
             puntos += sum(q["criterios"])
             corregidas += 1
-    vistas = datos.get("vistas")
-    if vistas is None:
-        vistas = [q["id"] for q in items if (lecciones.get(q["id"]) or {}).get("hecha")
-                  or (lecciones.get(q["id"]) or {}).get("cuando")]
+    vistas = list(datos.get("vistas") or [])
+    if not datos.get("entregada"):
+        vistas = list(dict.fromkeys([*vistas, *(q["id"] for q in items if _vio_solucion(q["id"], lecciones.get(q["id"], {})))]))
     return {"id": id, "items": items, "entregada": bool(datos.get("entregada")), "vistas": vistas,
             "puntos": puntos, "maximo": maximo, "corregida": corregidas == len(items)}
 
@@ -245,7 +255,7 @@ def agregar_evento(estado, b, lecciones):
     evento = b.get("evento")
     if evento == "bloque":
         clave = b.get("id")
-        if not isinstance(clave, str) or clave not in {f"{i}-{k}" for i in range(1, 7) for k in range(1, 9)}:
+        if not isinstance(clave, str) or clave not in _BLOQUES:
             raise ValueError("Bloque desconocido")
         anterior = estado.setdefault("bloques", {}).setdefault(clave, {})
         segundos = b.get("segundos", 0)
@@ -254,8 +264,25 @@ def agregar_evento(estado, b, lecciones):
         anterior["segundos"] = max(anterior.get("segundos", 0), segundos)
         if b.get("hecho") is True:
             anterior["hecho"] = True
-        if b.get("pendiente") is True:
-            anterior["pendiente"] = True
+        for marca in ("visto", "asistido"):
+            if b.get(marca) is True:
+                anterior[marca] = True
+        if type(b.get("pendiente")) is bool:
+            anterior["pendiente"] = b["pendiente"]
+        if b.get("activo") is True:
+            estado["bloque_activo"] = clave
+        elif b.get("hecho") is True and estado.get("bloque_activo") == clave:
+            estado.pop("bloque_activo", None)
+        n = b.get("posicion")
+        bloque = _BLOQUES[clave]
+        if type(n) is int and bloque["tipo"] == "pizarra":
+            lec = filtrar_leccion_corte_20_5(registro.obtener(bloque["leccion"]).a_json())
+            if n not in [p["n"] for p in lec["pasos"]]:
+                raise ValueError("Paso desconocido")
+            anterior["posicion"] = n
+        descanso = b.get("descanso_hasta")
+        if type(descanso) is int and 0 <= descanso <= int(time.time() * 1000) + 300_000:
+            anterior["descanso_hasta"] = descanso
         if isinstance(b.get("nota"), str):
             anterior["nota"] = b["nota"][:2400]
     elif evento == "diagnostico":

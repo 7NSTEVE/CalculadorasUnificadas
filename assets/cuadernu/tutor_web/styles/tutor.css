@@ -1510,6 +1510,54 @@ body[data-vista="preparacion"] .consola { display: none; }
 }
 
 /* Panel Intensivo: Diagnóstico 1-a-1 y Minipruebas 30 pts */
+body[data-vista="intensivo"] .consola,
+body[data-vista="inicio"]:has(#vista-inicio[data-plan="sprint6"]) .consola { display: none; }
+.hoy-hero .intensivo-principal { justify-self: start; }
+.hoy-hero h2, .hoy-hero p { margin: 0; }
+
+.agenda-bloque {
+  width: min(100% - 3rem, 44rem);
+  margin: clamp(1rem, 5vh, 3rem) auto;
+  display: grid;
+  gap: 1rem;
+}
+
+.agenda-bloque h1 { margin: 0; font-size: clamp(1.45rem, 4vw, 2.2rem); }
+.agenda-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.65rem 1.3rem; align-items: start; }
+.agenda-cab p { margin: 0 0 0.35rem; }
+.agenda-reloj, .agenda-descanso, .agenda-acciones, .int-recursos { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
+.agenda-tiempo { min-width: 4.5ch; text-align: center; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.agenda-estado { color: var(--tinta2); margin: 0; }
+.agenda-descanso:has(.agenda-estado:empty):has(button[hidden]) { display: none; }
+.agenda-tarea .sin-mano, .agenda-actividad .sin-mano { max-width: 100%; }
+.agenda-actividad { display: grid; gap: 0.65rem; justify-items: start; }
+.agenda-nota { display: grid; gap: 0.35rem; width: 100%; }
+.agenda-nota textarea { color: var(--tinta); background: var(--papel); border: 1px solid var(--borde); border-radius: 10px; padding: 0.6em; font: inherit; }
+.agenda-calendario { border-top: 1px solid var(--borde); padding-top: 0.65rem; }
+.agenda-calendario details { margin: 0.6rem 0 0.45rem 0.55rem; }
+.agenda-calendario summary { padding: 0.25rem; cursor: pointer; }
+.agenda-calendario li { margin: 0.3rem 0; }
+.agenda-calendario li small { color: var(--tinta2); margin-inline: 0.5em; }
+.agenda-calendario [aria-current="step"] { color: var(--azul); border-color: currentColor; }
+.apoyo-consigna { margin: 0.45rem 0; color: var(--tinta2); font-size: 0.92rem; }
+.int-grafica { width: min(100%, 21rem); margin-inline: auto; }
+.int-grafica svg { width: 100%; display: block; }
+.int-recursos { margin-block: 0.55rem; }
+.int-recursos details { flex: 1 1 12rem; align-self: start; }
+.int-recursos summary { cursor: pointer; }
+.int-recursos img { display: block; max-width: 100%; height: auto; margin-block: 0.5rem; }
+.int-conocida { display: flex; gap: 0.4em; align-items: center; margin-top: 0.65rem; color: var(--tinta2); }
+.int-puntajes { display: flex; flex-wrap: wrap; gap: 0.6em 1.5em; padding: 0 0.45rem; list-style: none; }
+.rubrica-fila label { display: flex; gap: 0.35em; align-items: center; }
+#reloj-intensivo-pizarra .agenda-reloj { flex-wrap: nowrap; }
+#reloj-intensivo-pizarra .agenda-reloj button { padding-inline: 0.5em; }
+
+@media (max-width: 730px) {
+  .agenda-bloque { width: calc(100% - 1.5rem); }
+  body[data-vista="pizarra"]:has(#reloj-intensivo-pizarra:not([hidden])) #estado { display: none; }
+  #reloj-intensivo-pizarra .agenda-reloj button { max-width: 9ch; white-space: normal; line-height: 1.05; }
+}
+
 .intensivo-panel {
   display: flex;
   flex-direction: column;
