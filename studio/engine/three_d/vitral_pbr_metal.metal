@@ -26,7 +26,17 @@ struct VertexOut {
     float3 posW;
     float3 nrmW;
     float4 col;
-    float clipDist[4] [[clip_distance]];
+    // En Metal el atributo va entre el nombre y la dimensión del arreglo.
+    float clipDist [[clip_distance]] [4];
+};
+
+// Entrada del fragmento: lo mismo sin las distancias de recorte, que solo existen a la salida del
+// vértice. Los campos se emparejan por nombre con VertexOut.
+struct FragmentIn {
+    float4 posH [[position]];
+    float3 posW;
+    float3 nrmW;
+    float4 col;
 };
 
 vertex VertexOut vitral_pbr_vs(VertexIn in [[stage_in]], constant Uniforms3D& u [[buffer(0)]]) {
@@ -46,7 +56,7 @@ static inline float3 aces_tonemap(float3 x) {
     return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
 }
 
-fragment float4 vitral_pbr_fs(VertexOut in [[stage_in]], constant Uniforms3D& u [[buffer(0)]]) {
+fragment float4 vitral_pbr_fs(FragmentIn in [[stage_in]], constant Uniforms3D& u [[buffer(0)]]) {
     float3 N = normalize(in.nrmW);
     float3 V = normalize(u.eyeRough.xyz - in.posW);
     if (dot(N, V) < 0.0) N = -N;

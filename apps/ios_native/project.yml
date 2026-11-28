@@ -83,6 +83,8 @@ targets:
         group: CuadernUStudioCore
       - path: ../../studio/core/cudoc_storage.cpp
         group: CuadernUStudioCore
+      - path: ../../studio/core/cudoc_v2/cudoc_v2.cpp
+        group: CuadernUStudioCore
       - path: ../../studio/core/ink_engine.cpp
         group: CuadernUStudioCore
       - path: ../../studio/core/knowledge_graph.cpp

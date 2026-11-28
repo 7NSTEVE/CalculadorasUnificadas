@@ -124,6 +124,7 @@ if(CUADERNU_BUILD_STUDIO_FFI AND EXISTS "${STUDIO_ROOT}/c_api/cuadernu_studio_ff
             "${STUDIO_ROOT}/core/document_model.cpp"
             "${STUDIO_ROOT}/core/command_stack.cpp"
             "${STUDIO_ROOT}/core/cudoc_storage.cpp"
+            "${STUDIO_ROOT}/core/cudoc_v2/cudoc_v2.cpp"
             "${STUDIO_ROOT}/core/ink_engine.cpp"
             "${STUDIO_ROOT}/core/knowledge_graph.cpp"
             "${STUDIO_ROOT}/core/notebook_vault.cpp"
@@ -141,10 +142,16 @@ if(CUADERNU_BUILD_STUDIO_FFI AND EXISTS "${STUDIO_ROOT}/c_api/cuadernu_studio_ff
             "${STUDIO_ROOT}/c_api/cuadernu_studio_ffi.cpp"
             "${STUDIO_ROOT}/c_api/cuadernu_sync_clock_c23.c"
         )
+        # El guardado de cuadernos (.cudoc v2) y el motor de tinta usan el núcleo de tinta, que pide
+        # C++23 (igual que tinta_nucleo en studio/CMakeLists.txt y el proyecto del iPad).
+        file(GLOB _CUADERNU_TINTA_CORE_SOURCES CONFIGURE_DEPENDS "${STUDIO_ROOT}/tinta_core/*.cpp")
+        target_sources(cuadernu_studio_portable PRIVATE ${_CUADERNU_TINTA_CORE_SOURCES})
+        target_compile_features(cuadernu_studio_portable PRIVATE cxx_std_23)
         target_include_directories(cuadernu_studio_portable
             PUBLIC  "${STUDIO_ROOT}/c_api"
             PRIVATE "${STUDIO_ROOT}"
                     "${STUDIO_ROOT}/third_party"
+                    "${STUDIO_ROOT}/tinta_core"
                     "${ACADEMIC_ROOT}/horarios_tec/include"
         )
         if(ZLIB_FOUND)
