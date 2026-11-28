@@ -7,8 +7,8 @@
 
 | Registro | Cantidad |
 |---|---:|
-| Comandos totales (`RegistroComandos`) | 366 |
-| Comandos estables | 352 |
+| Comandos totales (`RegistroComandos`) | 378 |
+| Comandos estables | 364 |
 | Comandos experimentales | 14 |
 | Ajustes y personalizaciones (`RegistroAjustes`) | 80 |
 | Superficies de interfaz (`RegistroInterfaz`) | 8 |
@@ -443,7 +443,7 @@
 | `multimedia.media_trim_memory` | Liberar cachés y compactar RAM ahora | Media trim memory | - | estable | `editar_contenido` | No |
 | `trabajos.cancelar` | Cancelar trabajo en segundo plano | Cancel background job | - | estable | `editar_contenido` | No |
 
-### STEM (27)
+### STEM (39)
 
 | ID | Nombre (ES) | Name (EN) | Atajo | Madurez | Ámbito | Confirmación |
 |---|---|---|---|---|---|---|
@@ -474,6 +474,18 @@
 | `stem.circuit_topo_audit` | Circuit topo audit | Circuit topo audit | - | estable | `editar_contenido` | No |
 | `stem.reactive_math_eval` | Evaluar ecuaciones reactivas (=) y variables | Reactive math eval | - | estable | `editar_contenido` | No |
 | `stem.chemistry_balancer` | Reconocer y balancear ecuación química 2D... | Chemistry balancer | - | estable | `editar_contenido` | No |
+| `calculadora.mostrar` | Mostrar panel rápido de calculadora | Show quick calculator panel | `Alt+C` | estable | `cambiar_ajustes` | No |
+| `calculadora.ocultar` | Ocultar panel rápido de calculadora | Hide quick calculator panel | - | estable | `cambiar_ajustes` | No |
+| `calculadora.alternar` | Mostrar u ocultar calculadora rápida | Toggle quick calculator | `Alt+C` | estable | `cambiar_ajustes` | No |
+| `calculadora.elegir_modelo` | Elegir modelo de calculadora Casio | Select Casio calculator model | - | estable | `cambiar_ajustes` | No |
+| `calculadora.modo_panel` | Cambiar modo acoplado, flotante o tarjeta | Switch calculator panel mode | - | estable | `cambiar_ajustes` | No |
+| `calculadora.pulsar_tecla` | Pulsar tecla física en calculadora | Press physical calculator key | - | estable | `editar_contenido` | No |
+| `calculadora.ejecutar_secuencia` | Ejecutar secuencia de teclas o expresión | Execute calculator key sequence or expression | - | estable | `editar_contenido` | No |
+| `calculadora.pegar_en_pagina` | Pegar resultado o secuencia de calculadora al lienzo | Paste calculator result or key sequence to page | - | estable | `editar_contenido` | No |
+| `escena3d.abrir_fisica` | Insertar escena física 3D interactiva | Insert interactive 3D physics scene | - | estable | `editar_contenido` | No |
+| `escena3d.camara` | Cambiar vista de cámara 3D o corte | Switch 3D camera preset or section cut | - | estable | `cambiar_ajustes` | No |
+| `escena3d.graficar_superficie` | Graficar superficie matemática 3D nativa | Plot native 3D mathematical surface | - | estable | `editar_contenido` | No |
+| `stem.verificar_unidades` | Evaluar expresión con análisis dimensional SI | Evaluate SI dimensional engineering expression | - | estable | `leer` | No |
 
 ### Seguridad (4)
 

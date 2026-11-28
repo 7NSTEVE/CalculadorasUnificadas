@@ -73,9 +73,11 @@ set(DOC_CORE_SOURCES
     core/study_assistant_tools.cpp
     math/engineering_cas.cpp
     math/reactive_math_chemistry.cpp
+    math/stem_superpowers.cpp
     math/tex_svg_engine.cpp
     circuit/mna_solver.cpp
     bridge/calc_bridge.cpp
+    bridge/calc_quick_panel.cpp
     pdf/pdf_parser.cpp
     pdf/pdf_writer.cpp
     pdf/pdf_redactor.cpp
@@ -95,6 +97,9 @@ set(DOC_CORE_SOURCES
     integrations/academic_ingestion/ingestion_center.cpp
     engine/rhi/vitral_rhi.cpp
     engine/compositor/vitral_compositor.cpp
+    engine/three_d/vitral_3d_renderer.cpp
+    engine/three_d/physics_scenes_3d.cpp
+    engine/three_d/math_plots_and_gltf_3d.cpp
     render/d2d_renderer.cpp
     tutor/tutor_whiteboard_protocol.cpp
     tutor/tutor_document_baker.cpp
@@ -618,6 +623,23 @@ if(MSVC)
 endif()
 target_link_libraries(CrdtCollabAndParityExtTest PRIVATE DocumentCore tinta_nucleo)
 add_test(NAME CrdtCollabAndParityExtTest COMMAND CrdtCollabAndParityExtTest)
+
+# Fase 4 + Fase 4-3D: 4-Casio panel rapido, superpoderes STEM y motor nativo Vitral 3D (14 familias / 88 variantes)
+add_executable(CalcQuickPanelAndStemTest tests/calc_quick_panel_and_stem_test.cpp)
+target_compile_definitions(CalcQuickPanelAndStemTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(CalcQuickPanelAndStemTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CalcQuickPanelAndStemTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME CalcQuickPanelAndStemTest COMMAND CalcQuickPanelAndStemTest)
+
+add_executable(Vitral3DPhysicsAndPlotsTest tests/vitral_3d_physics_and_plots_test.cpp)
+target_compile_definitions(Vitral3DPhysicsAndPlotsTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(Vitral3DPhysicsAndPlotsTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(Vitral3DPhysicsAndPlotsTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME Vitral3DPhysicsAndPlotsTest COMMAND Vitral3DPhysicsAndPlotsTest)
 
 
 

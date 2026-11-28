@@ -3,6 +3,7 @@
 #include "job_system.hpp"
 #include "permissions.hpp"
 
+#include "../bridge/calc_quick_panel.hpp"
 #include "../core/accessibility_engine.hpp"
 #include "../core/ai_provider_vault.hpp"
 #include "../core/audio_timeline.hpp"
@@ -211,6 +212,9 @@ struct SesionDocumento {
     DocStudio::Phase3Ext::LocalizationCatalog localization;
     bool agentStopRequested = false;
     std::vector<std::uint64_t> lastAgentCreatedObjectIds;
+
+    // Subsistema Fase 4 (4.1-bis): panel rapido de las 4 calculadoras Casio
+    DocStudio::CalcBridge::CalcQuickPanelController calcQuickPanel;
 
     // Hook opcional para que la GUI (Win32 o futuro Vitral) reaccione a cambios
     std::function<void(const std::string& reason)> onStateChanged;

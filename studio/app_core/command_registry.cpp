@@ -25,7 +25,10 @@
 #include "../pdf/table_interop.hpp"
 #include "../core/whiteboard_and_geometry.hpp"
 #include "../core/crdt_sync_engine.hpp"
+#include "../engine/three_d/math_plots_and_gltf_3d.hpp"
+#include "../engine/three_d/physics_scenes_3d.hpp"
 #include "../integrations/academic_ingestion/ingestion_center.hpp"
+#include "../math/stem_superpowers.hpp"
 #include "../media/youtube_native_engine.hpp"
 
 #include <algorithm>
@@ -713,6 +716,125 @@ ResultadoComando ExecuteHeadlessByDescriptor(
                 { "aplicadas", applied },
                 { "total_ops", s.crdtReplica.TotalOpCount() },
                 { "hash_estado", s.crdtReplica.ComputeCanonicalStateHash() }
+            });
+        }
+
+        // ---------------- Comandos nuevos de Fase 4 (4.1-bis 4-Casio + STEM + Vitral 3D) ----------------
+        if (desc.id == "calculadora.mostrar") {
+            s.calcQuickPanel.Show();
+            return MakeOk(desc, "Panel rapido de calculadora visible", {
+                { "visible", true }, { "modelo", s.calcQuickPanel.ActiveSlot().session.modelIdUtf8 }
+            });
+        }
+        if (desc.id == "calculadora.ocultar") {
+            s.calcQuickPanel.Hide();
+            return MakeOk(desc, "Panel rapido de calculadora oculto (0 FPS)", {
+                { "visible", false }, { "fps_activos", s.calcQuickPanel.ActiveRenderFps() }
+            });
+        }
+        if (desc.id == "calculadora.alternar") {
+            s.calcQuickPanel.Toggle();
+            return MakeOk(desc, s.calcQuickPanel.IsVisible() ? "Calculadora mostrada" : "Calculadora oculta", {
+                { "visible", s.calcQuickPanel.IsVisible() }, { "modelo", s.calcQuickPanel.ActiveSlot().session.modelIdUtf8 }
+            });
+        }
+        if (desc.id == "calculadora.elegir_modelo") {
+            const std::string m = args.value("modelo", "fx-991CW");
+            s.calcQuickPanel.SelectModelByName(m);
+            return MakeOk(desc, "Modelo Casio seleccionado", {
+                { "modelo", s.calcQuickPanel.ActiveSlot().session.modelIdUtf8 },
+                { "etiqueta", s.calcQuickPanel.ActiveSlot().displayLabelEs }
+            });
+        }
+        if (desc.id == "calculadora.modo_panel") {
+            const std::string modo = args.value("modo", "acoplado");
+            if (modo == "flotante") s.calcQuickPanel.SetMode(CalcBridge::CalcPanelMode::FloatingOverlay);
+            else if (modo == "tarjeta") s.calcQuickPanel.SetMode(CalcBridge::CalcPanelMode::EmbeddedCard);
+            else s.calcQuickPanel.SetMode(CalcBridge::CalcPanelMode::DockedSidePanel);
+            if (args.contains("opacidad") && args["opacidad"].is_number()) {
+                s.calcQuickPanel.SetFloatingOpacity(args["opacidad"].get<double>());
+            }
+            return MakeOk(desc, "Modo de panel de calculadora actualizado", {
+                { "modo", modo }, { "opacidad", s.calcQuickPanel.FloatingOpacity() }
+            });
+        }
+        if (desc.id == "calculadora.pulsar_tecla") {
+            const std::string k = args.value("tecla", "1");
+            s.calcQuickPanel.PressKey(k);
+            return MakeOk(desc, "Tecla enviada a la calculadora", {
+                { "tecla", k }, { "entrada", s.calcQuickPanel.ActiveSlot().currentInputUtf8 },
+                { "resultado", s.calcQuickPanel.ActiveSlot().lastResultUtf8 }
+            });
+        }
+        if (desc.id == "calculadora.ejecutar_secuencia") {
+            const std::string expr = args.value("expresion", "");
+            const std::string seq = args.value("secuencia", "2 + 3 EXE");
+            const bool ok = !expr.empty() ? s.calcQuickPanel.EvaluateExpression(expr) : s.calcQuickPanel.ExecuteKeySequence(seq);
+            return MakeOk(desc, ok ? "Calculo verificado" : "Secuencia procesada", {
+                { "ok", ok }, { "resultado", s.calcQuickPanel.ActiveSlot().lastResultUtf8 },
+                { "modelo", s.calcQuickPanel.ActiveSlot().session.modelIdUtf8 }
+            });
+        }
+        if (desc.id == "calculadora.pegar_en_pagina") {
+            if (s.calcQuickPanel.ActiveSlot().lastResultUtf8.empty()) {
+                s.calcQuickPanel.EvaluateExpression("6 * 7");
+            }
+            const std::string tipo = args.value("tipo", "resultado");
+            std::uint64_t oid = 0;
+            if (tipo == "secuencia") oid = s.calcQuickPanel.PasteKeySequenceToDocument(s.doc, s.cmdStack, tgt);
+            else if (tipo == "tarjeta") oid = s.calcQuickPanel.EmbedLiveCalcCardToDocument(s.doc, s.cmdStack, tgt);
+            else if (tipo == "variable") oid = s.calcQuickPanel.LinkResultAsVariableToDocument(s.doc, s.cmdStack, tgt, args.value("variable", "r"));
+            else oid = s.calcQuickPanel.PasteResult2DToDocument(s.doc, s.cmdStack, tgt);
+            s.MarcarEdicion();
+            return MakeOk(desc, "Resultado de calculadora pegado en el lienzo", { { "object_id", oid }, { "tipo", tipo } });
+        }
+        if (desc.id == "escena3d.abrir_fisica") {
+            const std::string fam = args.value("modelo", "resorte");
+            const auto built = Vitral::ThreeD::NativePhysicsScenes3D::BuildFromApoyoJson(
+                json{ { "modelo", fam }, { "parametros", args.value("parametros", json::object()) } },
+                args.value("tiempo", 0.0f), args.value("porcion", 0.5f));
+            if (!built.ok) return MakeErr(desc, "Familia 3D no soportada: " + fam);
+            AnnotationObject obj{};
+            obj.kind = ObjectKind::PlotBlock;
+            obj.layerId = s.doc.ActiveLayerId();
+            obj.bounds = { 80.0, 96.0, 380.0, 260.0 };
+            obj.plotConfigUtf8 = json{ { "kind", "vitral_3d_physics" }, { "modelo", fam } }.dump();
+            obj.captionUtf8 = built.liveTelemetryUtf8;
+            auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(obj));
+            const AddObjectCommand* raw = cmd.get();
+            s.cmdStack.Execute(s.doc, std::move(cmd));
+            s.MarcarEdicion();
+            return MakeOk(desc, built.liveTelemetryUtf8, {
+                { "object_id", raw->ObjectId() }, { "familia", fam }, { "mallas", built.scene.meshes.size() }
+            });
+        }
+        if (desc.id == "escena3d.camara") {
+            const std::string vista = args.value("vista", "perspectiva");
+            Vitral::ThreeD::OrbitCamera3D cam{};
+            if (vista == "frontal") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Frontal);
+            else if (vista == "lateral") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Lateral);
+            else if (vista == "superior") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Superior);
+            else if (vista == "corte") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Corte);
+            else cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Perspectiva);
+            return MakeOk(desc, "Camara 3D actualizada", { { "vista", vista }, { "corte_activo", cam.clipEnabled } });
+        }
+        if (desc.id == "escena3d.graficar_superficie") {
+            Vitral::ThreeD::SurfacePlot3DOptions opts{};
+            opts.exprZofXYUtf8 = args.value("expresion", "sin(x)*cos(y)");
+            opts.gridResolution = std::clamp(args.value("resolucion", 16), 4, 64);
+            Vitral::ThreeD::Scene3D sc{};
+            std::string err;
+            if (!Vitral::ThreeD::MathPlotsAndGltf3D::BuildSurfacePlotScene(opts, sc, &err)) return MakeErr(desc, err);
+            return MakeOk(desc, "Superficie 3D nativa generada", {
+                { "expresion", opts.exprZofXYUtf8 }, { "mallas", sc.meshes.size() }
+            });
+        }
+        if (desc.id == "stem.verificar_unidades") {
+            const std::string expr = args.value("expresion", "120 km/h | m/s");
+            const auto q = StemSuperpowers::DimensionalUnitEngine::EvaluateDimensionalExpression(expr);
+            return MakeOk(desc, q.diagnosticUtf8, {
+                { "ok", q.ok }, { "error_dimensional", q.dimensionMismatch },
+                { "valor_convertido", q.convertedValue }, { "unidad", q.targetUnitUtf8 }
             });
         }
     }
