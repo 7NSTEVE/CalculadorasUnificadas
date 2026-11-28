@@ -35,6 +35,7 @@
 #include "../../ui_glass/hig_dialog_theme.hpp"
 
 #include "../app_core/agent_parity_bridge.hpp"
+#include "../engine/compositor/vitral_compositor.hpp"
 #include "../engine/ui/vitral_ui_kit.hpp"
 #include "../engine/ui/vitral_uia_provider.hpp"
 
@@ -47,9 +48,12 @@
 #include "studio_command_ids.hpp"
 #include "studio_feature_dialogs.hpp"
 #include "studio_funciones_experimentales.hpp"
+#include "studio_casio_real_panel.hpp"
 #include "studio_tutor_panel.hpp"
 
 #include "../core/accessibility_engine.hpp"
+#include "../core/airdrop_windows_receiver.hpp"
+#include "../core/ai_canvas_agent.hpp"
 #include "../core/ai_provider_vault.hpp"
 #include "../core/audio_timeline.hpp"
 #include "../core/camera.hpp"
@@ -117,12 +121,16 @@ inline constexpr const wchar_t* kMainClassName      = L"CalculadoraUnificadaDocS
 inline constexpr const wchar_t* kViewportClassName  = L"CalculadoraUnificadaDocStudioViewport";
 inline constexpr const wchar_t* kSidebarClassName   = L"CalculadoraUnificadaDocStudioSidebar";
 inline constexpr const wchar_t* kInspectorClassName = L"CalculadoraUnificadaDocStudioInspector";
+inline constexpr const wchar_t* kCalcPanelClassName = L"CalculadoraUnificadaDocStudioCalcPanel";
+inline constexpr const wchar_t* kQuickPhotoClassName = L"CalculadoraUnificadaDocStudioQuickPhoto";
 inline constexpr const wchar_t* kPromptClassName    = L"CalculadoraUnificadaDocStudioPrompt";
 
 inline constexpr int kTopChromeH    = 54;
 inline constexpr int kBottomStatusH = 30;
 inline constexpr int kSidebarWidth  = 228;
 inline constexpr int kInspectorWidth = 296;
+inline constexpr int kCalcPanelWidth = 310;
+inline constexpr int kCalcEdgeTabWidth = 22;
 
 inline constexpr UINT WM_APP_ASYNC_PAGE_READY    = WM_APP + 101;
 inline constexpr UINT WM_APP_TAKE_SCREENSHOT     = WM_APP + 102;
@@ -206,6 +214,13 @@ struct InspectorHitBtn {
     RECT rc{};
     WORD cmdId = 0;
     int tabIdx = -1;
+    std::string parityCmdId;
+};
+
+struct CalcKeyHit {
+    RECT rc{};
+    std::string token;
+    WORD cmdId = 0;
 };
 
 struct StudioAppState {
@@ -213,12 +228,27 @@ struct StudioAppState {
     CuadernU::Core::PuenteParidadAgente parity;
     // Arbol declarativo Vitral UI Kit + proveedor Windows UIA (Fase 5)
     std::unique_ptr<Vitral::Ui::VitralShell> vitralShell;
+    // Compositor GPU 4-capas DirectComposition de Vitral (tinta humeda < 1 ms cuando GPU HW esta activo)
+    Vitral::VitralCompositor vitralCompositor;
+    bool vitralWetInkEnabled = false;
 
     HWND hwndMain = nullptr;
     HWND hwndViewport = nullptr;
     HWND hwndSidebar = nullptr;
     HWND hwndInspector = nullptr;
+    HWND hwndCalcPanel = nullptr;
     HWND hwndSearchEdit = nullptr;
+    RECT calcEdgeTabRc{};
+    RECT calcFaceplateRect{};
+    std::vector<CalcKeyHit> calcPanelHits;
+    std::unique_ptr<RealCasioPanelHost> realCasioHost;
+    bool cliShowCalcPanel = false;
+    DocStudio::AirDropWin::AirDropWindowsServer airDropServer;
+    DocStudio::WhiteboardGeometry::WhiteboardQuickInboxServer whiteboardInbox;
+    std::vector<DocStudio::WhiteboardGeometry::QuickInboxPhoto> cachedWifiPhotos;
+    std::unique_ptr<DocStudio::AiCanvas::AutonomousNotebookAgent> liveAiAgent;
+    std::string lastAiAgentDiagUtf8;
+    std::string lastYoutubeFallbackUrlUtf8;
     HFONT hUiFont = nullptr;
     HFONT hUiBoldFont = nullptr;
     HFONT hUiSmallFont = nullptr;
@@ -563,6 +593,10 @@ void UpdateAppearanceFromPoint(StudioAppState* st, POINT pt, bool isDrag);
 void PaintAppearancePopoverOnHdc(StudioAppState* st, HDC hdcTarget, int clientW, int clientH);
 LRESULT CALLBACK SidebarWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+LRESULT CALLBACK CalcPanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+LRESULT CALLBACK QuickPhotoTrayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+void RunQuickPhotoTrayDialog(StudioAppState* st, const wchar_t* captureOutPathW = nullptr);
+void SyncVitralCompositorHwMode(StudioAppState* st, bool enableHw);
 void PaintRibbonAndStatus(StudioAppState* st, HDC hdc);
 
 // studio_win32_cmd_bridge.cpp

@@ -565,4 +565,110 @@ std::size_t AutonomousNotebookAgent::RevertAllAgentActions() {
     return removed;
 }
 
+bool ParseVaultLlmStepJson(
+    const std::string& rawReplyUtf8,
+    AgentPlannedStep& outStep,
+    std::string* outErr)
+{
+    outStep = {};
+    std::string body = rawReplyUtf8;
+    // Strip optional ```json ... ``` fences safely
+    const auto fenceStart = body.find("```");
+    if (fenceStart != std::string::npos) {
+        const auto nl = body.find('\n', fenceStart + 3u);
+        const auto fenceEnd = body.rfind("```");
+        if (nl != std::string::npos && fenceEnd != std::string::npos && fenceEnd > nl) {
+            body = body.substr(nl + 1u, fenceEnd - (nl + 1u));
+        }
+    }
+    const auto firstBrace = body.find('{');
+    const auto lastBrace = body.rfind('}');
+    if (firstBrace == std::string::npos || lastBrace == std::string::npos || lastBrace <= firstBrace) {
+        if (outErr) *outErr = "Respuesta de IA sin objeto JSON valido.";
+        return false;
+    }
+    json parsed = json::parse(body.substr(firstBrace, lastBrace - firstBrace + 1u), nullptr, false);
+    if (!parsed.is_object()) {
+        if (outErr) *outErr = "JSON mal formado devuelto por el proveedor de IA.";
+        return false;
+    }
+    outStep.thoughtUtf8 = parsed.value("pensamiento", parsed.value("thought", std::string{}));
+    outStep.operationUtf8 = parsed.value("operacion", parsed.value("operation", std::string{ "comando.ejecutar" }));
+    outStep.commandOrKeyIdUtf8 = parsed.value("comando", parsed.value("command", parsed.value("id", std::string{})));
+    if (parsed.contains("argumentos") && parsed["argumentos"].is_object()) {
+        outStep.params = parsed["argumentos"];
+    } else if (parsed.contains("params") && parsed["params"].is_object()) {
+        outStep.params = parsed["params"];
+    } else {
+        outStep.params = json::object();
+    }
+    outStep.isFinal = parsed.value("terminar", parsed.value("final", false));
+    outStep.askUserQuestion = parsed.value("preguntar_usuario", false);
+    outStep.tutorQuestionUtf8 = parsed.value("pregunta_tutor", std::string{});
+    if (parsed.contains("cursor") && parsed["cursor"].is_object()) {
+        outStep.cursorTarget.x = parsed["cursor"].value("x", 120.0);
+        outStep.cursorTarget.y = parsed["cursor"].value("y", 120.0);
+    }
+    if (outStep.commandOrKeyIdUtf8.empty() && !outStep.isFinal && !outStep.askUserQuestion) {
+        if (outErr) *outErr = "Paso de IA sin 'comando' ni indicador de finalizacion.";
+        return false;
+    }
+    return true;
+}
+
+AgentPlannerCallback CreateVaultLlmPlanner(
+    const AiProviderVault& vault,
+    std::string* outConfigErr)
+{
+    if (!vault.IsEnabled() || !vault.HasConfiguredCloudOrLocalProvider()) {
+        if (outConfigErr) {
+            *outConfigErr = "Configura y habilita una clave de API o un proveedor local (Ollama/LM Studio) en Proveedores IA antes de ejecutar el agente.";
+        }
+        return nullptr;
+    }
+    const AiProviderVault vaultCopy = vault;
+    return [vaultCopy](
+               const nlohmann::json& observationJson,
+               std::size_t stepIndex,
+               const std::vector<AgentAuditEntry>& history) -> AgentPlannedStep {
+        static const std::string kSystemPrompt =
+            "Eres el agente integrado de CuadernU. Responde UNICAMENTE con un objeto JSON valido con los campos: "
+            "{\"pensamiento\":\"...\",\"operacion\":\"comando.ejecutar\",\"comando\":\"<id_del_registro>\","
+            "\"argumentos\":{},\"terminar\":false}. Nunca inventes resultados matematicos sin pasar por CAS; "
+            "nunca pidas comandos destructivos de archivo o seguridad.";
+
+        json historyArr = json::array();
+        for (const auto& h : history) {
+            historyArr.push_back({
+                { "paso", h.stepNumber },
+                { "accion", h.actionSummaryUtf8 },
+                { "ok", h.ok },
+                { "diagnostico", h.diagnosticUtf8 }
+            });
+        }
+        const json userPayload = {
+            { "paso_actual", stepIndex + 1u },
+            { "observacion", observationJson },
+            { "historial", historyArr }
+        };
+        const AiQueryResult qr = vaultCopy.QueryWithFailover(kSystemPrompt, userPayload.dump());
+        AgentPlannedStep step{};
+        if (!qr.ok) {
+            step.thoughtUtf8 = "Proveedor IA no respondio: " + qr.errorUtf8;
+            step.operationUtf8 = "error";
+            step.commandOrKeyIdUtf8.clear();
+            step.isFinal = true;
+            return step;
+        }
+        std::string parseErr;
+        if (!ParseVaultLlmStepJson(qr.replyTextUtf8, step, &parseErr)) {
+            step.thoughtUtf8 = "Respuesta de IA descartada sin modificar la pagina: " + parseErr;
+            step.operationUtf8 = "error";
+            step.commandOrKeyIdUtf8.clear();
+            step.isFinal = true;
+        }
+        return step;
+    };
+}
+
 } // namespace DocStudio::AiCanvas

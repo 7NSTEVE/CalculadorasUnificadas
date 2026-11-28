@@ -460,6 +460,8 @@ struct D2DRenderer::Impl {
     bool hardwareAccelEnabled = false; // Default FALSE => D2D1_RENDER_TARGET_TYPE_SOFTWARE (strict 0.0% GPU!)
     ComPtr<ID2D1StrokeStyle> roundStroke;
     ComPtr<ID2D1StrokeStyle> dashStroke;
+    ComPtr<ID2D1Layer> reusableInkLayer;
+    ID2D1RenderTarget* reusableInkLayerRt = nullptr;
 
     // Bounded per-render-target bitmap caches (trimmed aggressively on minimize for minimal RAM)
     struct CachedGpuPage {
@@ -1057,9 +1059,13 @@ struct D2DRenderer::Impl {
         }
 
         if (obj.kind == ObjectKind::InkStroke) {
-            const std::vector<InkPoint> filteredPts = (overlay && overlay->replayActive)
-                ? InkEngine::FilterInkPointsAtReplayTime(obj, overlay->replayCursorMs)
-                : obj.inkPoints;
+            std::vector<InkPoint> replayFilteredBuf;
+            const std::vector<InkPoint>* ptsPtr = &obj.inkPoints;
+            if (overlay && overlay->replayActive) {
+                replayFilteredBuf = InkEngine::FilterInkPointsAtReplayTime(obj, overlay->replayCursorMs);
+                ptsPtr = &replayFilteredBuf;
+            }
+            const auto& filteredPts = *ptsPtr;
             if (filteredPts.empty()) return;
 
             DocColor baseCol = RenderCommon::ApplyLayerOpacity(ResolveAccessibleColor(obj.strokeColor, overlay), layerOpacity);
@@ -1070,24 +1076,68 @@ struct D2DRenderer::Impl {
                 brush->SetColor(ToD2DColor(baseCol));
                 const float r = (std::max)(1.0f, static_cast<float>(obj.strokeWidth * 0.5 * cam.zoom));
                 rt->FillEllipse(D2D1::Ellipse(toScreen(filteredPts[0].x, filteredPts[0].y), r, r), brush);
+            } else if ((obj.isHighlighter || obj.penStyle == InkPenStyle::Highlighter) && d2dFactory) {
+                // Fast atomic single-pass polyline via ID2D1PathGeometry: uniform highlighter alpha
+                // with zero round-cap overlap at joints and zero software PushLayer overhead.
+                ComPtr<ID2D1PathGeometry> hlGeo;
+                ComPtr<ID2D1GeometrySink> hlSink;
+                if (SUCCEEDED(d2dFactory->CreatePathGeometry(&hlGeo)) && hlGeo &&
+                    SUCCEEDED(hlGeo->Open(&hlSink)) && hlSink) {
+                    std::vector<D2D1_POINT_2F> screenPts;
+                    screenPts.reserve(filteredPts.size());
+                    for (const auto& pt : filteredPts) {
+                        screenPts.push_back(toScreen(pt.x, pt.y));
+                    }
+                    hlSink->BeginFigure(screenPts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+                    hlSink->AddLines(screenPts.data() + 1, static_cast<UINT32>(screenPts.size() - 1));
+                    hlSink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    if (SUCCEEDED(hlSink->Close())) {
+                        brush->SetColor(ToD2DColor(baseCol));
+                        const float wPx = (std::max)(0.8f, static_cast<float>((std::max)(4.0, obj.strokeWidth) * cam.zoom));
+                        rt->DrawGeometry(hlGeo.Get(), brush, wPx, roundStroke.Get());
+                    }
+                }
             } else {
                 // Tinta translúcida (resaltador u opacidad < 100 %): el trazo entero se pinta opaco
-                // dentro de una capa que lleva su transparencia, así se aplica una sola vez
-                // (revisión del 27-nov-2026). Antes cada segmento llevaba su propia transparencia,
-                // se enciman con las puntas redondas y el resaltador salía casi opaco.
-                ComPtr<ID2D1Layer> inkLayer;
-                if (baseCol.a < 255 && SUCCEEDED(rt->CreateLayer(nullptr, &inkLayer))) {
-                    D2D1_RECT_F lb = rectToScreen(obj.bounds);
-                    const float pad = static_cast<float>(obj.strokeWidth * cam.zoom * 2.0 + 4.0);
-                    lb.left -= pad; lb.top -= pad; lb.right += pad; lb.bottom += pad;
-                    rt->PushLayer(D2D1::LayerParameters(lb, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                      D2D1::IdentityMatrix(), static_cast<FLOAT>(baseCol.a) / 255.0f),
-                                  inkLayer.Get());
+                // dentro de una capa reutilizable que lleva su transparencia una sola vez
+                // (revisión del 27-nov-2026), sin realocar ID2D1Layer en cada trazo/cuadro.
+                ComPtr<ID2D1Layer> localInkLayer;
+                ID2D1Layer* activeInkLayer = nullptr;
+                if (baseCol.a < 255) {
+                    if (cacheGpuAssets) {
+                        if (reusableInkLayerRt != rt || !reusableInkLayer) {
+                            reusableInkLayer.Reset();
+                            if (SUCCEEDED(rt->CreateLayer(nullptr, &reusableInkLayer))) {
+                                reusableInkLayerRt = rt;
+                            } else {
+                                reusableInkLayerRt = nullptr;
+                            }
+                        }
+                        activeInkLayer = reusableInkLayer.Get();
+                    } else if (SUCCEEDED(rt->CreateLayer(nullptr, &localInkLayer))) {
+                        activeInkLayer = localInkLayer.Get();
+                    }
+                    if (activeInkLayer) {
+                        D2D1_RECT_F lb = rectToScreen(obj.bounds);
+                        const float pad = static_cast<float>(obj.strokeWidth * cam.zoom * 2.0 + 4.0);
+                        lb.left -= pad; lb.top -= pad; lb.right += pad; lb.bottom += pad;
+                        rt->PushLayer(D2D1::LayerParameters(lb, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                          D2D1::IdentityMatrix(), static_cast<FLOAT>(baseCol.a) / 255.0f),
+                                      activeInkLayer);
+                    }
                 }
+                const bool variesAlphaByTilt = (!activeInkLayer && obj.penStyle == InkPenStyle::Pencil);
+                DocColor curBrushCol = baseCol;
+                if (activeInkLayer) curBrushCol.a = 255;
+                brush->SetColor(ToD2DColor(curBrushCol));
+                const float zoomF = static_cast<float>(cam.zoom);
+                ID2D1StrokeStyle* strokeStylePtr = roundStroke.Get();
                 for (std::size_t i = 1; i < filteredPts.size(); ++i) {
                     const auto& p0 = filteredPts[i - 1];
                     const auto& p1 = filteredPts[i];
-                    const double segDist = std::hypot(p1.x - p0.x, p1.y - p0.y);
+                    const double ddx = p1.x - p0.x;
+                    const double ddy = p1.y - p0.y;
+                    const double segDist = std::sqrt(ddx * ddx + ddy * ddy);
                     const double dtMs = (p1.timestampMs > p0.timestampMs)
                         ? static_cast<double>(p1.timestampMs - p0.timestampMs) : 16.0;
                     const double speed = (segDist * 1000.0) / (std::max)(1.0, dtMs);
@@ -1100,18 +1150,18 @@ struct D2DRenderer::Impl {
                         p1.timestampMs
                     };
                     const double widthWorld = InkEngine::ComputeEffectiveWidth(mid, obj, speed);
-                    DocColor segCol = baseCol;
-                    if (inkLayer) {
-                        segCol.a = 255; // la capa ya aplica la transparencia una sola vez
-                    } else {
+                    if (variesAlphaByTilt) {
                         const double tiltAlpha = InkEngine::ComputeTiltAlphaMultiplier(mid, obj.penStyle);
-                        segCol.a = static_cast<std::uint8_t>(std::clamp(std::lround(baseCol.a * tiltAlpha), 1L, 255L));
+                        const std::uint8_t newA = static_cast<std::uint8_t>(std::clamp(std::lround(baseCol.a * tiltAlpha), 1L, 255L));
+                        if (newA != curBrushCol.a) {
+                            curBrushCol.a = newA;
+                            brush->SetColor(ToD2DColor(curBrushCol));
+                        }
                     }
-                    brush->SetColor(ToD2DColor(segCol));
-                    const float wPx = (std::max)(0.8f, static_cast<float>(widthWorld * cam.zoom));
-                    rt->DrawLine(toScreen(p0.x, p0.y), toScreen(p1.x, p1.y), brush, wPx, roundStroke.Get());
+                    const float wPx = (std::max)(0.8f, static_cast<float>(widthWorld) * zoomF);
+                    rt->DrawLine(toScreen(p0.x, p0.y), toScreen(p1.x, p1.y), brush, wPx, strokeStylePtr);
                 }
-                if (inkLayer) rt->PopLayer();
+                if (activeInkLayer) rt->PopLayer();
             }
         } else if (obj.kind == ObjectKind::Shape) {
             const float wPx = (std::max)(1.0f, static_cast<float>(obj.strokeWidth * cam.zoom));
@@ -1439,7 +1489,16 @@ struct D2DRenderer::Impl {
                         static_cast<FLOAT>(px0 + std::clamp(nx, 0.0, 1.0) * (px1 - px0)),
                         static_cast<FLOAT>(py1 - std::clamp(ny, 0.0, 1.0) * (py1 - py0)));
                 };
-                if (plot.is3D && !plot.surface3DSegments.empty()) {
+                const std::vector<std::uint8_t>* plot3dBytes = !obj.pngBytes.empty()
+                    ? &obj.pngBytes
+                    : (!obj.assetKey.empty() ? doc.FindAsset(obj.assetKey) : nullptr);
+                if (plot3dBytes && !plot3dBytes->empty() &&
+                    obj.plotConfigUtf8.find("vitral_3d") != std::string::npos) {
+                    const std::string cacheKey = "plot3d_" + std::to_string(obj.id) + "_" + obj.assetKey;
+                    if (ComPtr<ID2D1Bitmap> bmp3d = AcquireGpuBitmapForEncodedAsset(rt, cacheKey, *plot3dBytes, cacheGpuAssets)) {
+                        rt->DrawBitmap(bmp3d.Get(), D2D1::RectF(px0 + 1.0f, py0 + 1.0f, px1 - 1.0f, py1 - 1.0f));
+                    }
+                } else if (plot.is3D && !plot.surface3DSegments.empty()) {
                     const float segW = (std::max)(1.0f, static_cast<float>(1.35 * cam.zoom));
                     for (const auto& seg : plot.surface3DSegments) {
                         brush->SetColor(ToD2DColor(seg.color));
@@ -3490,6 +3549,8 @@ void D2DRenderer::Resize(int widthPx, int heightPx) {
 
 void D2DRenderer::DiscardDeviceResources() {
     TrimCaches(true);
+    impl_->reusableInkLayer.Reset();
+    impl_->reusableInkLayerRt = nullptr;
     impl_->hwndRt.Reset();
 }
 

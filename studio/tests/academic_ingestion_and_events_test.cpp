@@ -39,9 +39,20 @@ int main() {
         Check(ResolveConnectorLayer(wa).selectedLayer == ConnectorLayer::LocalOsIntegration, "WhatsApp uses clean OS Share/folder layer");
 
         const auto pkce = BuildOAuthPkceRequest("https://accounts.google.com/o/oauth2/v2/auth", "cid_123", "http://127.0.0.1:49152/cb", "drive.readonly", "st99");
+        const auto pkce2 = BuildOAuthPkceRequest("https://accounts.google.com/o/oauth2/v2/auth", "cid_123", "http://127.0.0.1:49152/cb", "drive.readonly", "st99");
         Check(pkce.codeVerifier.size() >= 43u && pkce.codeChallengeS256.size() >= 43u &&
               pkce.authorizationUrlUtf8.find("code_challenge_method=S256") != std::string::npos,
               "RFC 7636 PKCE S256 challenge & URL valid");
+        Check(pkce.codeVerifier != pkce2.codeVerifier && pkce.codeChallengeS256 != pkce2.codeChallengeS256,
+              "CSPRNG PKCE verifier is cryptographically unique across calls");
+
+        // Negative security tests for live WinHTTP Bearer transport (zero network required)
+        const auto httpDenied = FetchJsonWithBearerWinHttp("http://graph.microsoft.com/v1.0/me", "tok_test");
+        Check(!httpDenied.ok && !httpDenied.errorUtf8.empty(), "WinHTTP rejects plaintext http:// URL");
+        const auto emptyTokDenied = FetchJsonWithBearerWinHttp("https://graph.microsoft.com/v1.0/me", "");
+        Check(!emptyTokDenied.ok && !emptyTokDenied.errorUtf8.empty(), "WinHTTP rejects empty Bearer token");
+        const auto crlfDenied = FetchJsonWithBearerWinHttp("https://graph.microsoft.com/v1.0/me", "bad\r\nX-Injected: 1");
+        Check(!crlfDenied.ok && !crlfDenied.errorUtf8.empty(), "WinHTTP rejects CRLF header-injection token");
 
         const std::string mcpCall = BuildGoogleMcpToolCallJson("gdrive_search", "FI2103 examen", 15);
         Check(mcpCall.find("\"jsonrpc\":\"2.0\"") != std::string::npos && mcpCall.find("gdrive_search") != std::string::npos,

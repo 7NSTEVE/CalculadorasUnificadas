@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <sstream>
 
@@ -20,6 +22,9 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
+#include <objbase.h>
+#include <bcrypt.h>
 #endif
 
 namespace DocStudio::WhiteboardGeometry {
@@ -802,11 +807,53 @@ bool TransformSelectionBatch(
 // D. Local Wi-Fi Quick Inbox Server (iPhone -> Windows instant whiteboard push)
 // ============================================================================
 
+std::string WhiteboardQuickInboxServer::DetectBestLanIpv4Utf8() {
+#ifdef _WIN32
+    WSADATA wsa{};
+    const bool wsaOk = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    if (!wsaOk) return "127.0.0.1";
+    char hostName[256]{};
+    std::string best = "127.0.0.1";
+    int bestRank = 0;
+    if (::gethostname(hostName, sizeof(hostName) - 1) == 0) {
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* res = nullptr;
+        if (::getaddrinfo(hostName, nullptr, &hints, &res) == 0 && res) {
+            for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
+                const auto* sin = reinterpret_cast<const sockaddr_in*>(p->ai_addr);
+                char ipBuf[INET_ADDRSTRLEN]{};
+                if (!::inet_ntop(AF_INET, &sin->sin_addr, ipBuf, sizeof(ipBuf))) continue;
+                const std::string ip(ipBuf);
+                const std::uint32_t ipHost = ntohl(sin->sin_addr.s_addr);
+                const std::uint8_t a = static_cast<std::uint8_t>((ipHost >> 24) & 0xFFu);
+                const std::uint8_t b = static_cast<std::uint8_t>((ipHost >> 16) & 0xFFu);
+                if (a == 127u || (a == 169u && b == 254u)) continue;
+                int rank = 1;
+                if (a == 192u && b == 168u) rank = 3;
+                else if (a == 10u) rank = 2;
+                else if (a == 172u && b >= 16u && b <= 31u) rank = 2;
+                if (rank > bestRank) {
+                    bestRank = rank;
+                    best = ip;
+                }
+            }
+            ::freeaddrinfo(res);
+        }
+    }
+    return best;
+#else
+    return "127.0.0.1";
+#endif
+}
+
 bool WhiteboardQuickInboxServer::Start(
     std::uint16_t preferredPort,
     std::string& outToken,
     std::uint16_t& outBoundPort,
-    std::string* outErr)
+    std::string* outErr,
+    bool bindLanAllInterfaces)
 {
     Stop();
 #ifdef _WIN32
@@ -824,7 +871,7 @@ bool WhiteboardQuickInboxServer::Start(
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_addr.s_addr = htonl(bindLanAllInterfaces ? INADDR_ANY : INADDR_LOOPBACK);
     addr.sin_port = htons(preferredPort);
     if (::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
         addr.sin_port = 0; // Let OS assign ephemeral free port
@@ -841,12 +888,23 @@ bool WhiteboardQuickInboxServer::Start(
         return false;
     }
 
-    std::random_device rd;
-    std::mt19937_64 gen(rd());
-    char tokBuf[33]{};
-    std::snprintf(tokBuf, sizeof(tokBuf), "%016llx%016llx",
-        static_cast<unsigned long long>(gen()), static_cast<unsigned long long>(gen()));
-    token_ = tokBuf;
+    std::uint8_t randBytes[16]{};
+    bool csprngOk = (BCryptGenRandom(nullptr, randBytes, static_cast<ULONG>(sizeof(randBytes)), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0);
+    if (!csprngOk) {
+        std::random_device rd;
+        std::mt19937_64 gen(rd());
+        const std::uint64_t a = gen(), b = gen();
+        std::memcpy(randBytes, &a, 8);
+        std::memcpy(randBytes + 8, &b, 8);
+    }
+    static constexpr char kHex[] = "0123456789abcdef";
+    token_.clear();
+    token_.reserve(32);
+    for (std::uint8_t byte : randBytes) {
+        token_.push_back(kHex[(byte >> 4) & 0xFu]);
+        token_.push_back(kHex[byte & 0xFu]);
+    }
+    lanBound_ = bindLanAllInterfaces;
     port_ = ntohs(addr.sin_port);
     listenSocket_ = static_cast<std::uintptr_t>(s);
     stopReq_.store(false, std::memory_order_release);
@@ -857,7 +915,7 @@ bool WhiteboardQuickInboxServer::Start(
     outBoundPort = port_;
     return true;
 #else
-    (void)preferredPort; (void)outToken; (void)outBoundPort;
+    (void)preferredPort; (void)outToken; (void)outBoundPort; (void)bindLanAllInterfaces;
     if (outErr) *outErr = "QuickInboxServer solo disponible en Windows.";
     return false;
 #endif
@@ -872,11 +930,17 @@ void WhiteboardQuickInboxServer::Stop() {
     }
 #endif
     if (worker_.joinable()) worker_.join();
+    lanBound_ = false;
     running_.store(false, std::memory_order_release);
 }
 
 std::string WhiteboardQuickInboxServer::PairingUrlUtf8() const {
-    return "http://127.0.0.1:" + std::to_string(port_) + "/upload?token=" + token_;
+    const std::string host = lanBound_ ? DetectBestLanIpv4Utf8() : "127.0.0.1";
+    return "http://" + host + ":" + std::to_string(port_) + "/upload?token=" + token_;
+}
+
+std::string WhiteboardQuickInboxServer::PairingQrPayloadUtf8() const {
+    return PairingUrlUtf8();
 }
 
 std::vector<QuickInboxPhoto> WhiteboardQuickInboxServer::DrainReceivedPhotos() {
@@ -927,17 +991,32 @@ void WhiteboardQuickInboxServer::ServeLoop() {
             if (raw.size() > 25u * 1024u * 1024u) break;
         }
 
-        const char* resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+        std::string respStr = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
         if (headerEnd != std::string::npos) {
             const std::string reqLine = raw.substr(0, raw.find("\r\n"));
             const bool tokenOk = (reqLine.find("token=" + token_) != std::string::npos) ||
                                  (raw.substr(0, headerEnd).find("X-CuadernU-Token: " + token_) != std::string::npos);
-            if (tokenOk && reqLine.rfind("POST /upload", 0) == 0) {
+            if (tokenOk && reqLine.rfind("GET /upload", 0) == 0) {
+                const std::string html =
+                    "<!doctype html><html lang=\"es\"><meta charset=\"utf-8\">"
+                    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                    "<title>CuadernU - Enviar foto de pizarra</title>"
+                    "<body style=\"font-family:system-ui;padding:24px;max-width:480px;margin:auto\">"
+                    "<h2>Enviar foto a CuadernU</h2>"
+                    "<input id=\"f\" type=\"file\" accept=\"image/*\" capture=\"environment\"/>"
+                    "<button onclick=\"send()\" style=\"margin-top:12px;padding:10px 18px\">Enviar</button>"
+                    "<p id=\"st\"></p><script>async function send(){const f=document.getElementById('f').files[0];"
+                    "if(!f)return;const r=await fetch('/upload?token=" + token_ + "',{method:'POST',body:await f.arrayBuffer()});"
+                    "document.getElementById('st').textContent=r.ok?'Enviada a la pagina activa':'Error '+r.status;}</script>"
+                    "</body></html>";
+                respStr = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " +
+                    std::to_string(html.size()) + "\r\nConnection: close\r\n\r\n" + html;
+            } else if (tokenOk && reqLine.rfind("POST /upload", 0) == 0) {
                 const std::size_t bodyStart = headerEnd + 4u;
                 std::vector<std::uint8_t> body(raw.begin() + static_cast<std::ptrdiff_t>(bodyStart), raw.end());
                 if (!body.empty()) {
                     QuickInboxPhoto photo{};
-                    photo.filenameUtf8 = "pizarra_iphone.jpg";
+                    photo.filenameUtf8 = "pizarra_movil.jpg";
                     photo.mimeTypeUtf8 = "image/jpeg";
                     photo.sha256Hex = CudocV2Storage::ComputeSha256Hex(body.data(), body.size());
                     photo.bytes = std::move(body);
@@ -945,16 +1024,260 @@ void WhiteboardQuickInboxServer::ServeLoop() {
                         std::lock_guard<std::mutex> lk(inboxMtx_);
                         inbox_.push_back(std::move(photo));
                     }
-                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                    respStr = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
                 } else {
-                    resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 5\r\nConnection: close\r\n\r\nEmpty";
+                    respStr = "HTTP/1.1 400 Bad Request\r\nContent-Length: 5\r\nConnection: close\r\n\r\nEmpty";
                 }
             }
         }
-        ::send(cli, resp, static_cast<int>(std::strlen(resp)), 0);
+        ::send(cli, respStr.data(), static_cast<int>(respStr.size()), 0);
         ::closesocket(cli);
     }
 #endif
+}
+
+// ============================================================================
+// E. Quick Photo Tray & Camera Shortcut (7-10 Recent Photos -> 1-Click Insert)
+// ============================================================================
+
+namespace {
+
+bool IsQuickPhotoExtension(const std::string& extLower) noexcept {
+    return extLower == ".jpg" || extLower == ".jpeg" || extLower == ".png" ||
+           extLower == ".bmp" || extLower == ".webp" || extLower == ".gif" ||
+           extLower == ".tif" || extLower == ".tiff";
+}
+
+struct ScopedComInitWic {
+    bool didInit = false;
+    ScopedComInitWic() {
+#ifdef _WIN32
+        const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        didInit = (hr == S_OK || hr == S_FALSE);
+#endif
+    }
+    ~ScopedComInitWic() {
+#ifdef _WIN32
+        if (didInit) CoUninitialize();
+#endif
+    }
+};
+
+bool ReadFileBytesBounded(const std::filesystem::path& p, std::vector<std::uint8_t>& out, std::size_t maxBytes = 32u * 1024u * 1024u) {
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(p, ec);
+    if (ec || sz == 0 || sz > maxBytes) return false;
+    FILE* f = nullptr;
+#ifdef _WIN32
+    _wfopen_s(&f, p.wstring().c_str(), L"rb");
+#else
+    f = std::fopen(p.string().c_str(), "rb");
+#endif
+    if (!f) return false;
+    out.resize(static_cast<std::size_t>(sz));
+    const std::size_t got = std::fread(out.data(), 1, out.size(), f);
+    std::fclose(f);
+    out.resize(got);
+    return !out.empty();
+}
+
+RasterImageBgra32 MakeThumbnailFromRgba(const ImageProc::RgbaImage& src, int thumbMaxPx) {
+    RasterImageBgra32 dst{};
+    if (!src.Valid() || thumbMaxPx < 16) return dst;
+    const int maxDim = (std::max)(src.width, src.height);
+    const double scale = (maxDim > thumbMaxPx) ? (static_cast<double>(thumbMaxPx) / static_cast<double>(maxDim)) : 1.0;
+    dst.width = (std::max)(1, static_cast<int>(std::lround(src.width * scale)));
+    dst.height = (std::max)(1, static_cast<int>(std::lround(src.height * scale)));
+    dst.pixels.resize(static_cast<std::size_t>(dst.width) * static_cast<std::size_t>(dst.height) * 4u);
+    for (int y = 0; y < dst.height; ++y) {
+        const int sy = (std::min)(src.height - 1, (y * src.height) / dst.height);
+        for (int x = 0; x < dst.width; ++x) {
+            const int sx = (std::min)(src.width - 1, (x * src.width) / dst.width);
+            const std::size_t sIdx = (static_cast<std::size_t>(sy) * static_cast<std::size_t>(src.width) + static_cast<std::size_t>(sx)) * 4u;
+            const std::size_t dIdx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(dst.width) + static_cast<std::size_t>(x)) * 4u;
+            // RGBA -> BGRA
+            dst.pixels[dIdx + 0] = src.rgba[sIdx + 2];
+            dst.pixels[dIdx + 1] = src.rgba[sIdx + 1];
+            dst.pixels[dIdx + 2] = src.rgba[sIdx + 0];
+            dst.pixels[dIdx + 3] = src.rgba[sIdx + 3];
+        }
+    }
+    return dst;
+}
+
+} // namespace
+
+std::vector<QuickPhotoCandidate> ScanRecentPhotosForQuickTray(
+    std::size_t maxCount,
+    const std::vector<QuickInboxPhoto>* inboxPhotos,
+    const std::vector<std::filesystem::path>* extraDirs,
+    int thumbMaxPx)
+{
+    ScopedComInitWic comGuard;
+    const std::size_t limit = std::clamp<std::size_t>(maxCount, 1u, 10u);
+    std::vector<QuickPhotoCandidate> all;
+
+    // 1. Highest priority: fresh whiteboard photos pushed from iPhone over local Wi-Fi
+    if (inboxPhotos) {
+        std::int64_t syntheticRank = (std::numeric_limits<std::int64_t>::max)() / 2;
+        for (auto it = inboxPhotos->rbegin(); it != inboxPhotos->rend(); ++it) {
+            QuickPhotoCandidate c{};
+            c.filenameUtf8 = it->filenameUtf8.empty() ? "pizarra_wifi.jpg" : it->filenameUtf8;
+            c.sourceLabelUtf8 = "Wi-Fi movil";
+            c.modifiedEpochSec = syntheticRank--;
+            c.fileSizeBytes = it->bytes.size();
+            c.fromWifiInbox = true;
+            c.rawBytes = it->bytes;
+            all.push_back(std::move(c));
+        }
+    }
+
+    // 2. Scan either caller-supplied directories (deterministic for tests) or standard Windows photo folders
+    std::vector<std::pair<std::filesystem::path, std::string>> scanDirs;
+    if (extraDirs && !extraDirs->empty()) {
+        for (const auto& d : *extraDirs) {
+            scanDirs.emplace_back(d, "Carpeta");
+        }
+    } else {
+#ifdef _WIN32
+        wchar_t userProf[MAX_PATH]{};
+        if (GetEnvironmentVariableW(L"USERPROFILE", userProf, MAX_PATH) > 0) {
+            const std::filesystem::path home(userProf);
+            scanDirs.emplace_back(home / L"Pictures" / L"Camera Roll", "Camara");
+            scanDirs.emplace_back(home / L"OneDrive" / L"Pictures" / L"Camera Roll", "Camara");
+            scanDirs.emplace_back(home / L"Pictures" / L"Screenshots", "Capturas");
+            scanDirs.emplace_back(home / L"OneDrive" / L"Pictures" / L"Screenshots", "Capturas");
+            scanDirs.emplace_back(home / L"Pictures", "Imagenes");
+            scanDirs.emplace_back(home / L"Downloads", "Descargas");
+        }
+#endif
+    }
+
+    std::error_code ec;
+    for (const auto& [dir, label] : scanDirs) {
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+        std::size_t scannedInDir = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (++scannedInDir > 600u) break; // Bounded scan -> instant popup open
+            if (!entry.is_regular_file(ec)) continue;
+            const std::string extLow = ToLowerAscii(entry.path().extension().string());
+            if (!IsQuickPhotoExtension(extLow)) continue;
+            const auto fsz = entry.file_size(ec);
+            if (ec || fsz < 64u || fsz > 32u * 1024u * 1024u) continue;
+            const auto wt = entry.last_write_time(ec);
+            const std::int64_t epochSec = ec
+                ? 0
+                : static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::seconds>(wt.time_since_epoch()).count());
+
+            QuickPhotoCandidate c{};
+            c.fullPath = entry.path();
+            const auto u8name = entry.path().filename().u8string();
+            c.filenameUtf8.assign(reinterpret_cast<const char*>(u8name.data()), u8name.size());
+            c.sourceLabelUtf8 = label;
+            c.modifiedEpochSec = epochSec;
+            c.fileSizeBytes = static_cast<std::size_t>(fsz);
+            all.push_back(std::move(c));
+        }
+    }
+
+    // Sort newest first & deduplicate by canonical filename+size
+    std::stable_sort(all.begin(), all.end(), [](const QuickPhotoCandidate& a, const QuickPhotoCandidate& b) {
+        if (a.fromWifiInbox != b.fromWifiInbox) return a.fromWifiInbox;
+        return a.modifiedEpochSec > b.modifiedEpochSec;
+    });
+
+    std::vector<QuickPhotoCandidate> out;
+    out.reserve(limit);
+    for (auto& c : all) {
+        if (out.size() >= limit) break;
+        bool dup = false;
+        for (const auto& ex : out) {
+            if (ex.filenameUtf8 == c.filenameUtf8 && ex.fileSizeBytes == c.fileSizeBytes) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+
+        std::vector<std::uint8_t> bytes;
+        const std::vector<std::uint8_t>* srcPtr = nullptr;
+        if (!c.rawBytes.empty()) {
+            srcPtr = &c.rawBytes;
+        } else if (ReadFileBytesBounded(c.fullPath, bytes)) {
+            srcPtr = &bytes;
+        }
+        if (srcPtr && !srcPtr->empty()) {
+            ImageProc::RgbaImage dec{};
+            if (ImageProc::DecodeImageBytesWic(srcPtr->data(), srcPtr->size(), dec) && dec.Valid()) {
+                c.thumbnailBgra = MakeThumbnailFromRgba(dec, thumbMaxPx);
+            }
+        }
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+std::uint64_t InsertQuickPhotoToDocument(
+    DocumentModel& doc,
+    CommandStack& cmdStack,
+    ObjectTarget target,
+    const QuickPhotoCandidate& candidate,
+    bool applyWhiteboardClean,
+    DocPoint placePos)
+{
+    ScopedComInitWic comGuard;
+    std::vector<std::uint8_t> raw = candidate.rawBytes;
+    if (raw.empty() && !candidate.fullPath.empty()) {
+        if (!ReadFileBytesBounded(candidate.fullPath, raw)) return 0;
+    }
+    if (raw.empty()) return 0;
+
+    ImageProc::RgbaImage dec{};
+    std::vector<std::uint8_t> finalPng;
+    int pxW = 480;
+    int pxH = 320;
+    if (ImageProc::DecodeImageBytesWic(raw.data(), raw.size(), dec) && dec.Valid()) {
+        pxW = dec.width;
+        pxH = dec.height;
+        if (applyWhiteboardClean) {
+            RasterImageBgra32 bgra{};
+            bgra.width = dec.width;
+            bgra.height = dec.height;
+            bgra.pixels.resize(dec.rgba.size());
+            for (std::size_t i = 0; i + 3u < dec.rgba.size(); i += 4u) {
+                bgra.pixels[i + 0] = dec.rgba[i + 2];
+                bgra.pixels[i + 1] = dec.rgba[i + 1];
+                bgra.pixels[i + 2] = dec.rgba[i + 0];
+                bgra.pixels[i + 3] = dec.rgba[i + 3];
+            }
+            RasterImageBgra32 clean{};
+            if (EnhanceWhiteboardBgra32(bgra, WhiteboardFilterMode::WhiteboardClean, 0.85, clean) && clean.Valid()) {
+                WinRtPdfRenderer::EncodeBgra32ToPngBytes(clean, finalPng);
+            }
+        }
+        if (finalPng.empty()) {
+            ImageProc::EncodeRgbaToPngWic(dec, finalPng);
+        }
+    }
+    if (finalPng.empty()) finalPng = std::move(raw);
+
+    AnnotationObject img{};
+    img.kind = ObjectKind::Image;
+    img.layerId = doc.ActiveLayerId();
+    img.imagePixelW = pxW;
+    img.imagePixelH = pxH;
+    img.captionUtf8 = candidate.filenameUtf8;
+    img.assetKey = doc.RegisterAsset(finalPng);
+    img.assetSha256 = CudocV2Storage::ComputeSha256Hex(finalPng.data(), finalPng.size());
+    img.pngBytes = std::move(finalPng);
+    const double dispW = std::clamp(static_cast<double>(pxW) * 0.65, 160.0, 480.0);
+    const double dispH = dispW * (static_cast<double>(pxH) / static_cast<double>((std::max)(1, pxW)));
+    img.bounds = { placePos.x, placePos.y, dispW, dispH };
+
+    auto cmd = std::make_unique<AddObjectCommand>(target, std::move(img));
+    const AddObjectCommand* rawCmd = cmd.get();
+    if (!cmdStack.Execute(doc, std::move(cmd))) return 0;
+    return rawCmd->ObjectId();
 }
 
 } // namespace DocStudio::WhiteboardGeometry

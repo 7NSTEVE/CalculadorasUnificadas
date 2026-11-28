@@ -128,7 +128,15 @@ struct PkceAuthChallenge {
     std::string authorizationUrlUtf8;
 };
 
-// Pure helpers: OAuth 2.0 PKCE (RFC 7636), Google MCP payload, .eml parser, WhatsApp .txt parser
+struct LiveHttpResponse {
+    bool ok = false;
+    int statusCode = 0;
+    std::string bodyUtf8;
+    std::string errorUtf8;
+};
+
+// Pure helpers: OAuth 2.0 PKCE (RFC 7636 with CSPRNG), live HTTPS WinHTTP Bearer transport,
+// Google MCP payload, .eml parser, WhatsApp .txt parser
 ConnectorSelection ResolveConnectorLayer(const ConnectorPolicy& policy);
 PkceAuthChallenge BuildOAuthPkceRequest(
     const std::string& authEndpointUtf8,
@@ -136,6 +144,10 @@ PkceAuthChallenge BuildOAuthPkceRequest(
     const std::string& redirectUriUtf8,
     const std::string& scopeUtf8,
     const std::string& stateUtf8);
+LiveHttpResponse FetchJsonWithBearerWinHttp(
+    const std::string& httpsUrlUtf8,
+    const std::string& bearerTokenUtf8,
+    int timeoutMs = 8000);
 std::string BuildGoogleMcpToolCallJson(const std::string& toolNameUtf8, const std::string& queryUtf8, int maxResults = 25);
 RawIncomingItem ParseEmlMessage(const std::string& rawEmlUtf8, IngestionSource source = IngestionSource::OutlookComLocal);
 std::vector<RawIncomingItem> ParseWhatsAppExportTxt(const std::string& rawChatTxtUtf8, const std::string& chatNameUtf8 = "Grupo");

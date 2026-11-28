@@ -548,8 +548,10 @@ void RegisterKnowledgeAndSecurityTools(McpProtocolRouter& router, McpServerConte
                 return !nid.empty() ? McpToolResult::Ok({ { "note_id", nid } }) : McpToolResult::Err("Plantilla no encontrada.");
             }
             if (action == "daily_note") {
+                const std::string dateIso = args.value("date_iso", "");
+                if (dateIso.empty()) return McpToolResult::Err("Falta el argumento 'date_iso' (formato YYYY-MM-DD).");
                 const std::string nid = ctx.knowledgeVault.OpenOrCreateDailyNote(
-                    args.value("date_iso", "2026-11-26"), args.value("template_name", ""));
+                    dateIso, args.value("template_name", ""));
                 ctx.SaveProfileIfAllowed();
                 const auto* n = ctx.knowledgeVault.FindNoteById(nid);
                 return McpToolResult::Ok(n ? SerializeNote(*n) : json{ { "note_id", nid } });

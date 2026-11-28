@@ -2,6 +2,7 @@ import Foundation
 #if canImport(UIKit)
 import UIKit
 import AVFoundation
+import Photos
 import AppIntents
 #endif
 
@@ -134,6 +135,52 @@ public final class VitralIpadUnifiedSession {
         if let h = nativeHandle {
             _ = cu_calc_select_model(h, model.rawValue)
         }
+        #endif
+    }
+}
+
+/// Quick Photo Tray & Camera Shortcut (7-10 most recent photos for instant notebook/whiteboard insertion)
+public struct CuadernuQuickPhotoItem: Identifiable, Sendable {
+    public let id: String
+    public let createdAt: Date
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+}
+
+public final class CuadernuQuickPhotoTray {
+    public static let defaultPhotoLimit: Int = 10
+
+    public static var isCameraCaptureAvailable: Bool {
+        #if canImport(UIKit)
+        return UIImagePickerController.isSourceTypeAvailable(.camera)
+        #else
+        return false
+        #endif
+    }
+
+    public static func fetchRecentPhotos(limit: Int = defaultPhotoLimit) -> [CuadernuQuickPhotoItem] {
+        let clamped = max(1, min(limit, 10))
+        #if canImport(UIKit) && canImport(Photos)
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else { return [] }
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        opts.fetchLimit = clamped
+        let result = PHAsset.fetchAssets(with: .image, options: opts)
+        var items: [CuadernuQuickPhotoItem] = []
+        items.reserveCapacity(result.count)
+        result.enumerateObjects { asset, _, _ in
+            items.append(CuadernuQuickPhotoItem(
+                id: asset.localIdentifier,
+                createdAt: asset.creationDate ?? Date.distantPast,
+                pixelWidth: asset.pixelWidth,
+                pixelHeight: asset.pixelHeight
+            ))
+        }
+        return items
+        #else
+        _ = clamped
+        return []
         #endif
     }
 }

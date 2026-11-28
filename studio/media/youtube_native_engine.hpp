@@ -6,6 +6,7 @@
 #include "../core/document_model.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -125,17 +126,35 @@ const YoutubeStreamVariant* SelectBestStream(
     const std::vector<YoutubeStreamVariant>& streams,
     const YoutubeQualityPolicy& policy);
 
+// Live decoupled yt-dlp subprocess resolver (zero WebView, zero shell injection via CreateProcessW)
+YoutubeResolveStatus ResolveLiveViaYtDlp(
+    const std::string& urlUtf8,
+    YoutubeVideoMetadata& outMeta,
+    const std::string& ytdlpExeUtf8 = "yt-dlp",
+    int timeoutMs = 15000);
+
 // ============================================================================
 // 3. Native Zero-WebView YouTube Study Session Controller
 // ============================================================================
 
 class NativeYoutubeSession {
 public:
-    NativeYoutubeSession() = default;
+    NativeYoutubeSession();
+    ~NativeYoutubeSession();
+    NativeYoutubeSession(const NativeYoutubeSession&) = delete;
+    NativeYoutubeSession& operator=(const NativeYoutubeSession&) = delete;
+    NativeYoutubeSession(NativeYoutubeSession&&) noexcept;
+    NativeYoutubeSession& operator=(NativeYoutubeSession&&) noexcept;
 
     // Loads resolved metadata (from YouTube Data API v3 / decoupled yt-dlp resolver / local fixture)
     YoutubeResolveStatus OpenFromMetadata(YoutubeVideoMetadata meta, std::uint64_t startMs = 0);
     YoutubeResolveStatus OpenUrlOfflineCheck(const std::string& urlUtf8, bool networkAvailable = true);
+
+    // Connects real Windows Media Foundation RGB32 decoder to a local MP4 or resolved HTTP stream URL
+    bool OpenMediaFoundationSource(const std::wstring& mediaSourcePathOrUrl, std::string* outErr = nullptr);
+    bool TickMediaDecode();
+    bool HasRealDecodedFrame() const noexcept { return lastDecodedFrame_.Valid(); }
+    const RasterImageBgra32& CurrentFrameBgra() const noexcept { return lastDecodedFrame_; }
 
     bool IsLoaded() const noexcept { return loaded_; }
     bool IsPlaying() const noexcept { return playing_; }
@@ -193,6 +212,9 @@ private:
     YoutubeAbLoop abLoop_{};
     YoutubeVideoMetadata meta_{};
     const YoutubeStreamVariant* activeStream_ = nullptr;
+    std::unique_ptr<NativeVideoPlayer> mediaPlayer_;
+    std::wstring mediaSourceW_;
+    RasterImageBgra32 lastDecodedFrame_{};
 };
 
 } // namespace DocStudio::YoutubeNative

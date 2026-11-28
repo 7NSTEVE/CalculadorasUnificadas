@@ -2,8 +2,11 @@
 #include "../app/studio_command_ids.hpp"
 #include "../core/cudoc_crypto.hpp"
 #include "../core/cudoc_storage.hpp"
+#include "../core/image_processing.hpp"
 #include "../core/utf_conv.hpp"
+#include "../interop/universal_formats_clipper.hpp"
 #include "../mcp/mcp_server.hpp"
+#include "../media/native_video_engine.hpp"
 #include "../pdf/interop_openxml.hpp"
 #include "../pdf/pdf_writer.hpp"
 #include "../pdf/table_interop.hpp"
@@ -153,6 +156,9 @@ int main(int argc, char** argv) {
     const fs::path fDxf     = tmpDir / "sample.dxf";
     const fs::path fCsv     = tmpDir / "sample.csv";
     const fs::path fMd      = tmpDir / "sample.md";
+    const fs::path fPng     = tmpDir / "sample.png";
+    const fs::path fMp4     = tmpDir / "sample.mp4";
+    const fs::path fPkg     = tmpDir / "sample.cuadernu-pkg";
 
     {
         DocumentModel seedDoc;
@@ -180,9 +186,38 @@ int main(int argc, char** argv) {
         Check(DocStudioApp::ExportToDxfFile(seedDoc, fDxf.string(), "1:1", &err), "Write fixture .dxf: " + err);
         Check(DocStudioApp::ExportToCsvFile(seedDoc, fCsv.string(), &err), "Write fixture .csv: " + err);
         std::ofstream(fMd, std::ios::binary) << "# Nota Fixture\n\nTexto de prueba.\n";
+
+        // Real 64x48 test PNG encoded via WIC
+        ImageProc::RgbaImage testImg{};
+        testImg.width = 64;
+        testImg.height = 48;
+        testImg.rgba.resize(64u * 48u * 4u, 255u);
+        for (int py = 0; py < 48; ++py) {
+            for (int px = 0; px < 64; ++px) {
+                const std::size_t off = (static_cast<std::size_t>(py) * 64u + static_cast<std::size_t>(px)) * 4u;
+                testImg.rgba[off + 0] = static_cast<std::uint8_t>((px * 4) & 0xFF);
+                testImg.rgba[off + 1] = static_cast<std::uint8_t>((py * 5) & 0xFF);
+                testImg.rgba[off + 2] = 210u;
+                testImg.rgba[off + 3] = 255u;
+            }
+        }
+        std::vector<std::uint8_t> pngBytes;
+        const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const bool encPng = ImageProc::EncodeRgbaToPngWic(testImg, pngBytes) && !pngBytes.empty();
+        if (SUCCEEDED(hrCo)) CoUninitialize();
+        Check(encPng, "Encode real fixture .png via WIC");
+        if (encPng) {
+            std::ofstream ofs(fPng, std::ios::binary | std::ios::trunc);
+            ofs.write(reinterpret_cast<const char*>(pngBytes.data()), static_cast<std::streamsize>(pngBytes.size()));
+        }
+
+        // Real 160x96 test MP4 encoded via Windows Media Foundation & .cuadernu-pkg archive
+        Check(WriteSyntheticTestVideoFile(fMp4.wstring(), 160, 96, 15, 10, &err), "Write real fixture .mp4 via Media Foundation: " + err);
+        Check(UniversalFormatsInterop::ExportUniversalNotePackage(seedDoc, fPkg.wstring(), ".cuadernu-pkg", &err),
+              "Write real fixture .cuadernu-pkg: " + err);
     }
 
-    // 5. Execute 100% of ALL Madurez::Estable commands headlessly on isolated sessions
+    // 5. Execute 100% of ALL Madurez::Estable commands headlessly on isolated sessions with explicit fixture args
     std::size_t stableTotal = 0;
     std::size_t stablePassed = 0;
     for (const auto& c : regCmds.Todos()) {
@@ -195,10 +230,19 @@ int main(int argc, char** argv) {
         {
             ContextoComando seedCtx{ sess, &runBridge.Ajustes(), adminActor };
             runBridge.Comandos().Ejecutar("pagina.agregar", seedCtx, json::object());
-            runBridge.Comandos().Ejecutar("objeto.agregar_texto", seedCtx, { { "texto", "Nota base https://example.org" } });
+            runBridge.Comandos().Ejecutar("objeto.agregar_texto", seedCtx, { { "texto", "Nota base energia https://example.org" } });
             runBridge.Comandos().Ejecutar("tinta.trazar", seedCtx, { { "puntos", json::array({ { 40, 40 }, { 120, 60 }, { 200, 45 } }) } });
             if (c.id == "ajustes.restaurar") {
                 runBridge.Ajustes().CrearPuntoRestauracion(sess, "Respaldo de prueba", adminActor);
+            } else if (c.id == "objeto.img_enhance_whiteboard" || c.id == "objeto.img_remove_bg" ||
+                       c.id == "objeto.img_rotate_90" || c.id == "objeto.img_toggle_opacity" || c.id == "objeto.img_crop") {
+                runBridge.Comandos().Ejecutar("multimedia.insertar_imagen", seedCtx, { { "ruta", fPng.string() } });
+            } else if (c.id == "exportar.circuit") {
+                runBridge.Comandos().Ejecutar("stem.add_circuit", seedCtx, { { "netlist", "V1 1 0 12\nR1 1 2 1000\nR2 2 0 1000" } });
+            } else if (c.id == "stem.cycle_math_submode") {
+                runBridge.Comandos().Ejecutar("stem.add_formula", seedCtx, { { "expresion", "F = 10 * 9.81" } });
+            } else if (c.id == "youtube.capturar_fotograma") {
+                runBridge.Comandos().Ejecutar("youtube.abrir", seedCtx, { { "archivo_local", fMp4.string() } });
             }
         }
 
@@ -208,6 +252,8 @@ int main(int argc, char** argv) {
         else if (c.id == "seguridad.abrir_cifrado") { args["ruta"] = fEnc.string(); args["contrasena"] = "ClaveFixture#2026"; }
         else if (c.id == "seguridad.bloquear_nota") args["contrasena"] = "Bloqueo#2026";
         else if (c.id == "seguridad.modo_examen") args["pin"] = "1234";
+        else if (c.id == "pdf.firmar") { args["firmante"] = "Prueba Unitaria"; args["razon"] = "Firma de prueba"; }
+        else if (c.id == "pdf.censurar_real") args["texto_sensible"] = "Nota base";
         else if (c.id == "importar.docx") args["ruta"] = fDocx.string();
         else if (c.id == "importar.pptx") args["ruta"] = fPptx.string();
         else if (c.id == "importar.xlsx") args["ruta"] = fXlsx.string();
@@ -216,6 +262,59 @@ int main(int argc, char** argv) {
         else if (c.id == "importar.migrate_notebook") args["ruta"] = fCudoc.string();
         else if (c.id == "importar.markdown") args["ruta"] = fMd.string();
         else if (c.id == "pdf.verificar_firma") args["ruta"] = fPdf.string();
+        else if (c.id == "multimedia.insertar_imagen" || c.id == "importar.image_multi" ||
+                 c.id == "multimedia.insert_gif" || c.id == "multimedia.global_screen_capture") args["ruta"] = fPng.string();
+        else if (c.id == "multimedia.insert_printout") args["ruta"] = fPdf.string();
+        else if (c.id == "multimedia.insert_video_clip") args["ruta"] = fMp4.string();
+        else if (c.id == "multimedia.insert_link_card" || c.id == "cuaderno.web_clipper_capture") args["url"] = "https://example.org/apunte";
+        else if (c.id == "multimedia.insert_html_embed") args["html"] = "<p>Bloque de prueba</p>";
+        else if (c.id == "importar.json_canvas") args["contenido"] = R"({"nodes":[{"id":"n1","type":"text","x":40,"y":40,"width":220,"height":80,"text":"Nodo fixture"}],"edges":[]})";
+        else if (c.id == "importar.onenote_html") args["html"] = "<html><head><title>Prueba</title></head><body><p>Linea 1</p></body></html>";
+        else if (c.id == "importar.notion_page") {
+            args["referencia"] = "0123456789abcdef0123456789abcdef";
+            args["cuerpo_json"] = R"({"object":"page_markdown","id":"0123456789abcdef0123456789abcdef","markdown":"# Nota","truncated":false,"unknown_block_ids":[]})";
+        }
+        else if (c.id == "exportar.universal_pkg") { args["ruta"] = (tmpDir / "out_pkg.cudoc").string(); args["formato"] = ".cudoc"; }
+        else if (c.id == "importar.universal_pkg") args["ruta"] = fPkg.string();
+        else if (c.id == "stem.add_formula" || c.id == "stem.ocr_confirm_formula" || c.id == "tinta.htr_to_math") args["expresion"] = "E = 0.5 * 4 * 9";
+        else if (c.id == "stem.check_step") { args["paso_anterior"] = "2*x + 4 = 10"; args["paso_siguiente"] = "2*x = 6"; }
+        else if (c.id == "stem.add_circuit" || c.id == "stem.recognize_circuit" || c.id == "stem.circuit_topo_audit") args["netlist"] = "V1 1 0 12\nR1 1 2 1k\nR2 2 0 1k";
+        else if (c.id == "stem.add_transient_laplace" || c.id == "stem.add_bode_plot" || c.id == "stem.control_block_lab") args["netlist"] = "V1 1 0 1\nR1 1 2 1k\nC1 2 0 1u";
+        else if (c.id == "stem.add_kmap") args["minterminos"] = "1,3,5,7";
+        else if (c.id == "stem.add_plot") args["expresion"] = "sin(x)";
+        else if (c.id == "stem.add_calc_card") args["expresion"] = "4.7 * 2";
+        else if (c.id == "stem.add_plot_3d" || c.id == "escena3d.graficar_superficie") args["expresion"] = "sin(x)*cos(y)";
+        else if (c.id == "stem.add_matrix_sel") args["entrada"] = "2*x + y = 5; x - y = 1";
+        else if (c.id == "stem.param_slider") { args["variable"] = "k"; args["valor"] = 2.5; }
+        else if (c.id == "stem.casio_reverse_keys" || c.id == "stem.compare_4_casio") args["expresion"] = "2*x + 3 = 11";
+        else if (c.id == "stem.add_phasor_diag") args["fasores"] = "V = 120 @ 0 V; I = 4 @ -36.87 A";
+        else if (c.id == "stem.adv_math") args["expresion"] = "x^2 - 5*x + 6 = 0";
+        else if (c.id == "stem.eng_toolbox") args["expresion"] = "3 bar + 100 kPa | kPa";
+        else if (c.id == "stem.chemistry_balancer" || c.id == "mate.validar_quimica") args["reaccion"] = "2 H2 + O2 -> 2 H2O";
+        else if (c.id == "stem.verificar_unidades") args["expresion"] = "120 km/h | m/s";
+        else if (c.id == "estudio.check_my_work") args["pasos"] = json::array({ "2*x + 4 = 10", "2*x = 6", "x = 3" });
+        else if (c.id == "estudio.teach_me" || c.id == "estudio.tutor_paso") args["problema"] = "2*x + 4 = 10";
+        else if (c.id == "estudio.local_qa" || c.id == "ia.consultar_citas") args["consulta"] = "energia";
+        else if (c.id == "estudio.study_bibliography_cite") { args["autor"] = "Newton, I."; args["anio"] = 1687; }
+        else if (c.id == "importar.study_deck") { args["pregunta"] = "Ley de Ohm"; args["respuesta"] = "V = I * R"; }
+        else if (c.id == "tinta.paste_as_handwriting" || c.id == "ia.crear_en_pagina") args["texto"] = "Texto de prueba";
+        else if (c.id == "ia.agente_ejecutar") args["expresion"] = "2 + 3 * 4";
+        else if (c.id == "conector.sincronizar") { args["titulo"] = "Aviso de prueba"; args["cuerpo"] = "Material del curso"; args["fecha"] = "2026-11-28"; }
+        else if (c.id == "evento.crear") { args["titulo"] = "Evaluacion de prueba"; args["fecha"] = "2026-12-10"; }
+        else if (c.id == "regla.agregar") { args["curso"] = "MA1101"; args["cuaderno"] = "Calculo I"; }
+        else if (c.id == "youtube.abrir") args["archivo_local"] = fMp4.string();
+        else if (c.id == "calculadora.pulsar_tecla") args["tecla"] = "1";
+        else if (c.id == "calculadora.ejecutar_secuencia") args["expresion"] = "6 * 7";
+        else if (c.id == "calculadora.pegar_en_pagina" || c.id == "calculadora.insertar_tarjeta") {
+            ContextoComando calcSeedCtx{ sess, &runBridge.Ajustes(), adminActor };
+            runBridge.Comandos().Ejecutar("calculadora.ejecutar_secuencia", calcSeedCtx, { { "expresion", "6 * 7" } });
+            args["tipo"] = "resultado";
+        }
+        else if (c.id == "documento.fusionar_duplicar") args["modo"] = "duplicar";
+        else if (c.id == "pdf.marcador_editar") args["titulo"] = "Capitulo 1";
+        else if (c.id == "tinta.ortografia") args["texto"] = "ecuacion fisica";
+        else if (c.id == "nota.idioma") args["idioma"] = "es-CR";
+        else if (c.id == "documento.importar_markdown_bloques") args["markdown"] = "# Prueba\n> Cita";
 
         ContextoComando execCtx{ sess, &runBridge.Ajustes(), adminActor };
         const ResultadoComando res = runBridge.Comandos().Ejecutar(c.id, execCtx, args);
@@ -230,6 +329,45 @@ int main(int argc, char** argv) {
     }
     Check(stableTotal >= 300u && stablePassed == stableTotal,
           "100% of stable commands executed headlessly (" + std::to_string(stablePassed) + "/" + std::to_string(stableTotal) + ")");
+
+    // 5b. Rule 13 Negative Test: content-creating commands MUST FAIL CLOSED when called with empty {} args!
+    {
+        static const char* kMustFailWithoutArgs[] = {
+            "conector.sincronizar", "evento.crear", "regla.agregar",
+            "youtube.abrir", "youtube.capturar_fotograma",
+            "ia.crear_en_pagina", "ia.agente_ejecutar",
+            "pdf.censurar_real", "pdf.firmar",
+            "calculadora.pulsar_tecla", "calculadora.ejecutar_secuencia", "calculadora.pegar_en_pagina",
+            "escena3d.graficar_superficie", "stem.verificar_unidades",
+            "stem.add_formula", "stem.add_circuit", "stem.add_kmap", "stem.add_plot",
+            "stem.check_step", "stem.chemistry_balancer",
+            "estudio.check_my_work", "estudio.teach_me", "estudio.local_qa",
+            "multimedia.insertar_imagen", "multimedia.insert_printout",
+            "multimedia.insert_video_clip", "multimedia.insert_link_card",
+            "objeto.img_enhance_whiteboard", "objeto.img_remove_bg", "exportar.circuit"
+        };
+        std::size_t failedClosedCount = 0;
+        for (const char* cid : kMustFailWithoutArgs) {
+            PuenteParidadAgente negBridge;
+            ContextoComando negCtx{ negBridge.Sesion(), &negBridge.Ajustes(), adminActor };
+            const ResultadoComando negRes = negBridge.Comandos().Ejecutar(cid, negCtx, json::object());
+            if (!negRes.ok) {
+                ++failedClosedCount;
+            } else {
+                std::cerr << "[FAIL] Rule 13 violation: command succeeded with empty {} args (fabricated data): " << cid << "\n";
+                ++g_failures;
+            }
+        }
+        Check(failedClosedCount == (sizeof(kMustFailWithoutArgs) / sizeof(kMustFailWithoutArgs[0])),
+              "Rule 13 negative test: 100% of content commands fail closed without input args");
+
+        // Also verify ia.agente_ejecutar fails closed honestly when given an objetivo but NO LLM provider key!
+        PuenteParidadAgente noKeyBridge;
+        ContextoComando noKeyCtx{ noKeyBridge.Sesion(), &noKeyBridge.Ajustes(), adminActor };
+        const ResultadoComando noKeyRes = noKeyBridge.Comandos().Ejecutar("ia.agente_ejecutar", noKeyCtx, { { "objetivo", "Resolver ejercicio" } });
+        Check(!noKeyRes.ok && noKeyRes.datos.value("requiere_proveedor_ia", false),
+              "ia.agente_ejecutar fails closed honestly when no LLM provider/key is configured");
+    }
 
     // 6. Verify MCP exposure of all 3 registries + capabilities discovery
     DocStudio::Mcp::McpServerOptions mcpOpts{};

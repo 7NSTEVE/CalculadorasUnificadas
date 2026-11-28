@@ -61,7 +61,12 @@ LRESULT CALLBACK ViewportWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;
     case WM_SIZE:
-        if (st) st->renderer.Resize(LOWORD(lp), HIWORD(lp));
+        if (st) {
+            st->renderer.Resize(LOWORD(lp), HIWORD(lp));
+            if (st->vitralCompositor.IsAttached()) {
+                st->vitralCompositor.Resize(LOWORD(lp), HIWORD(lp));
+            }
+        }
         return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -1568,6 +1573,12 @@ LRESULT CALLBACK ViewportWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     st->hasPredictedTip = true;
                 }
             }
+            if (st->vitralWetInkEnabled && st->vitralCompositor.IsAttached() && st->activeTool != ToolKind::Lasso) {
+                const InkPoint* tipPtr = (st->hasPredictedTip && !st->draftObj.inkPoints.empty())
+                    ? &st->draftObj.inkPoints.back()
+                    : nullptr;
+                st->vitralCompositor.PresentWetInkStroke(st->draftObj, st->camera, tipPtr, nullptr);
+            }
         } else if (st->hasDraftCrop) {
             st->draftCropPageLocal = DocRect::FromMinMax(
                 (std::min)(st->draftAnchorWorld.x, lx), (std::min)(st->draftAnchorWorld.y, ly),
@@ -1783,6 +1794,9 @@ LRESULT CALLBACK ViewportWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             st->hasDraftCrop = false;
         } else if (st->draftObj.kind == ObjectKind::InkStroke) {
+            if (st->vitralWetInkEnabled && st->vitralCompositor.IsAttached()) {
+                st->vitralCompositor.EndWetInkStroke(nullptr);
+            }
             if (st->hasPredictedTip && st->draftObj.inkPoints.size() >= 2) {
                 st->draftObj.inkPoints.pop_back();
                 st->hasPredictedTip = false;

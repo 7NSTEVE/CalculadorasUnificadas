@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -302,7 +303,74 @@ int main() {
         const auto received = srv.DrainReceivedPhotos();
         Check(received.size() == 1u && received[0].bytes.size() == 1024u && received[0].sha256Hex.size() == 64u,
               "Received photo drained with exact bytes and SHA-256");
+        const std::string qrPayload = srv.PairingQrPayloadUtf8();
+        Check(qrPayload.find("/upload?token=" + token) != std::string::npos,
+              "PairingQrPayloadUtf8 exposes valid token upload URL: " + qrPayload);
+        Check(!WhiteboardQuickInboxServer::DetectBestLanIpv4Utf8().empty(),
+              "DetectBestLanIpv4Utf8 returns valid IPv4 string");
         srv.Stop();
+    }
+
+    // 6. Quick Photo Tray (Camera shortcut + top 7-10 most recent photos -> 1-click insert to page or whiteboard)
+    {
+        namespace fs = std::filesystem;
+        const fs::path tmpDir = fs::temp_directory_path() / "cuadernu_quick_photo_tray_test";
+        std::error_code ec;
+        fs::remove_all(tmpDir, ec);
+        fs::create_directories(tmpDir, ec);
+
+        // Create 12 synthetic valid PNG photos with staggered timestamps
+        const auto baseTime = fs::file_time_type::clock::now();
+        for (int i = 0; i < 12; ++i) {
+            RasterImageBgra32 img{};
+            img.width = 40;
+            img.height = 30;
+            img.pixels.assign(static_cast<std::size_t>(img.width) * img.height * 4u, 220u);
+            for (int y = 10; y < 20; ++y) {
+                for (int x = 5; x < 35; ++x) {
+                    const std::size_t p = (static_cast<std::size_t>(y) * img.width + x) * 4u;
+                    img.pixels[p + 0] = static_cast<std::uint8_t>(20 + i * 15);
+                    img.pixels[p + 1] = 30;
+                    img.pixels[p + 2] = 40;
+                    img.pixels[p + 3] = 255;
+                }
+            }
+            std::vector<std::uint8_t> png;
+            Check(WinRtPdfRenderer::EncodeBgra32ToPngBytes(img, png) && !png.empty(), "Encoded test PNG #" + std::to_string(i));
+            const fs::path fpath = tmpDir / ("pizarra_" + std::to_string(100 + i) + ".png");
+            std::ofstream ofs(fpath, std::ios::binary);
+            ofs.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+            ofs.close();
+            fs::last_write_time(fpath, baseTime + std::chrono::seconds(i * 10), ec);
+        }
+
+        const std::vector<fs::path> searchDirs = { tmpDir };
+        const auto recent = ScanRecentPhotosForQuickTray(10, nullptr, &searchDirs, 96);
+        Check(recent.size() == 10u, "Quick photo tray capped to 10 most recent photos (got " + std::to_string(recent.size()) + ")");
+        if (recent.size() == 10u) {
+            Check(recent.front().filenameUtf8 == "pizarra_111.png",
+                  "Newest photo is slot #1 (got " + recent.front().filenameUtf8 + ")");
+            Check(recent.back().filenameUtf8 == "pizarra_102.png",
+                  "10th newest photo is slot #10 (got " + recent.back().filenameUtf8 + ")");
+            Check(recent.front().thumbnailBgra.Valid() && recent.front().thumbnailBgra.width <= 96,
+                  "Decoded WIC thumbnail ready for instant grid rendering");
+
+            // Insert 1-click onto Paginated notebook page + undo verification
+            DocumentModel doc;
+            doc.ResetToBlank(DocumentMode::PaginatedPdf);
+            CommandStack stack(0);
+            const std::uint64_t oidPage = InsertQuickPhotoToDocument(doc, stack, { false, 0 }, recent.front(), true, { 60.0, 80.0 });
+            Check(oidPage != 0 && doc.Pages()[0].objects.size() == 1u && doc.Pages()[0].objects[0].kind == ObjectKind::Image,
+                  "1-click quick photo inserted onto paginated notebook with whiteboard clean");
+            Check(stack.Undo(doc) && doc.Pages()[0].objects.empty(), "Quick photo insertion cleanly undoable (Ctrl+Z)");
+
+            // Insert 1-click onto Infinite whiteboard canvas
+            doc.ResetToBlank(DocumentMode::InfiniteCanvas);
+            const std::uint64_t oidCanvas = InsertQuickPhotoToDocument(doc, stack, { true, 0 }, recent[1], false, { 120.0, 140.0 });
+            Check(oidCanvas != 0 && doc.CanvasObjects().size() == 1u,
+                  "1-click quick photo inserted onto infinite whiteboard");
+        }
+        fs::remove_all(tmpDir, ec);
     }
 
     if (g_failures == 0) {

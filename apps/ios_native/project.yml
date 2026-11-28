@@ -109,6 +109,10 @@ targets:
         group: CuadernUStudioCore
       - path: ../../studio/c_api/cuadernu_sync_clock_c23.c
         group: CuadernUStudioCore
+      - path: ../../studio/engine/rhi/vitral_rhi_metal.mm
+        group: VitralMetal
+      - path: ../../studio/engine/three_d/vitral_pbr_metal.metal
+        group: VitralMetal
       - path: ../../academic/horarios_tec/src
         name: HorariosTecCore
         excludes:

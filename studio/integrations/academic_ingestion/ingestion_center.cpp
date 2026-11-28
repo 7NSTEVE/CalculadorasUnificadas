@@ -10,8 +10,21 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <random>
 #include <regex>
 #include <sstream>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#include <winhttp.h>
+#endif
 
 namespace DocStudio::AcademicIngestion {
 
@@ -234,10 +247,21 @@ PkceAuthChallenge BuildOAuthPkceRequest(
     const std::string& stateUtf8)
 {
     PkceAuthChallenge out{};
-    // Generate deterministic-length RFC 7636 verifier (64 URL-safe chars) seeded from state + clock
-    const std::string seed = stateUtf8 + "|" + clientIdUtf8 + "|cuadernu_pkce_v1";
-    const std::string shaSeed = CudocV2Storage::ComputeSha256Hex(reinterpret_cast<const std::uint8_t*>(seed.data()), seed.size());
-    out.codeVerifier = shaSeed; // 64 hex chars (valid RFC 7636 unreserved chars, length 43..128)
+    // Generate RFC 7636 CSPRNG code_verifier (32 cryptographically random bytes -> 43 Base64URL chars)
+    std::uint8_t randBytes[32]{};
+    bool csprngOk = false;
+#ifdef _WIN32
+    csprngOk = (BCryptGenRandom(nullptr, randBytes, static_cast<ULONG>(sizeof(randBytes)), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0);
+#endif
+    if (!csprngOk) {
+        std::random_device rd;
+        std::mt19937_64 gen(rd());
+        for (std::size_t i = 0; i < 4u; ++i) {
+            const std::uint64_t v = gen();
+            std::memcpy(randBytes + i * 8u, &v, 8u);
+        }
+    }
+    out.codeVerifier = Base64UrlEncode(randBytes, sizeof(randBytes));
     const std::string challengeHex = CudocV2Storage::ComputeSha256Hex(
         reinterpret_cast<const std::uint8_t*>(out.codeVerifier.data()), out.codeVerifier.size());
     const auto challengeBytes = HexToBytes(challengeHex);
@@ -254,6 +278,114 @@ PkceAuthChallenge BuildOAuthPkceRequest(
         << "&code_challenge_method=S256";
     out.authorizationUrlUtf8 = url.str();
     return out;
+}
+
+LiveHttpResponse FetchJsonWithBearerWinHttp(
+    const std::string& httpsUrlUtf8,
+    const std::string& bearerTokenUtf8,
+    int timeoutMs)
+{
+    LiveHttpResponse resp{};
+    if (httpsUrlUtf8.rfind("https://", 0) != 0) {
+        resp.errorUtf8 = "Solo se permiten endpoints HTTPS cifrados.";
+        return resp;
+    }
+    if (bearerTokenUtf8.empty()) {
+        resp.errorUtf8 = "Token Bearer OAuth requerido.";
+        return resp;
+    }
+    if (bearerTokenUtf8.find('\r') != std::string::npos || bearerTokenUtf8.find('\n') != std::string::npos) {
+        resp.errorUtf8 = "Token Bearer invalido (caracteres de control).";
+        return resp;
+    }
+
+#ifdef _WIN32
+    auto toWide = [](const std::string& s) -> std::wstring {
+        if (s.empty()) return {};
+        const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+        if (n <= 0) return {};
+        std::wstring out(static_cast<std::size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), n);
+        return out;
+    };
+
+    const std::wstring wUrl = toWide(httpsUrlUtf8);
+    URL_COMPONENTSW uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t hostBuf[256]{};
+    wchar_t pathBuf[2048]{};
+    uc.lpszHostName = hostBuf;
+    uc.dwHostNameLength = static_cast<DWORD>(std::size(hostBuf));
+    uc.lpszUrlPath = pathBuf;
+    uc.dwUrlPathLength = static_cast<DWORD>(std::size(pathBuf));
+    if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &uc) ||
+        uc.nScheme != INTERNET_SCHEME_HTTPS || uc.dwHostNameLength == 0) {
+        resp.errorUtf8 = "URL HTTPS invalida.";
+        return resp;
+    }
+
+    HINTERNET hSession = WinHttpOpen(L"CuadernU/2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) {
+        resp.errorUtf8 = "WinHttpOpen fallo.";
+        return resp;
+    }
+    const int to = (std::max)(1000, timeoutMs);
+    WinHttpSetTimeouts(hSession, to, to, to, to);
+
+    HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort, 0);
+    if (!hConnect) {
+        WinHttpCloseHandle(hSession);
+        resp.errorUtf8 = "WinHttpConnect fallo.";
+        return resp;
+    }
+
+    HINTERNET hReq = WinHttpOpenRequest(
+        hConnect, L"GET", pathBuf[0] ? pathBuf : L"/", nullptr,
+        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (!hReq) {
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        resp.errorUtf8 = "WinHttpOpenRequest fallo.";
+        return resp;
+    }
+
+    const std::wstring headers = L"Authorization: Bearer " + toWide(bearerTokenUtf8) + L"\r\nAccept: application/json\r\n";
+    BOOL sent = WinHttpSendRequest(hReq, headers.c_str(), static_cast<DWORD>(headers.size()),
+        WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+    if (sent && WinHttpReceiveResponse(hReq, nullptr)) {
+        DWORD statusCode = 0;
+        DWORD statusLen = sizeof(statusCode);
+        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusLen, WINHTTP_NO_HEADER_INDEX);
+        resp.statusCode = static_cast<int>(statusCode);
+
+        DWORD avail = 0;
+        while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+            const DWORD want = (std::min<DWORD>)(avail, 16384u);
+            std::string chunk(want, '\0');
+            DWORD read = 0;
+            if (!WinHttpReadData(hReq, chunk.data(), want, &read) || read == 0) break;
+            chunk.resize(read);
+            if (resp.bodyUtf8.size() + chunk.size() <= 4u * 1024u * 1024u) {
+                resp.bodyUtf8 += chunk;
+            }
+        }
+        resp.ok = (resp.statusCode >= 200 && resp.statusCode < 300);
+        if (!resp.ok) resp.errorUtf8 = "HTTP " + std::to_string(resp.statusCode);
+    } else {
+        resp.errorUtf8 = "Error de red o TLS en WinHTTP.";
+    }
+
+    WinHttpCloseHandle(hReq);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return resp;
+#else
+    (void)timeoutMs;
+    resp.errorUtf8 = "WinHTTP solo disponible en Windows.";
+    return resp;
+#endif
 }
 
 std::string BuildGoogleMcpToolCallJson(const std::string& toolNameUtf8, const std::string& queryUtf8, int maxResults) {

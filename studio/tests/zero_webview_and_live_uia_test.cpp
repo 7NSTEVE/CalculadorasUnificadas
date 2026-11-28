@@ -150,6 +150,36 @@ int main(int argc, char** argv) {
         fs::remove(tmpPng, ec);
     }
 
+    // 4. Launch CuadernU.exe --calc-panel --smoke-test --screenshot-out and verify live 4-Casio panel PNG + 0 WebView2
+    if (argc > 1 && fs::exists(argv[1])) {
+        const fs::path shotPng = fs::temp_directory_path() / "cuadernu_calc_panel_live_verify.png";
+        std::error_code ec;
+        fs::remove(shotPng, ec);
+        std::wstring cmd = L"\"" + fs::path(argv[1]).wstring() +
+            L"\" --calc-panel --smoke-test --no-profile-write --screenshot-out \"" + shotPng.wstring() + L"\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        const BOOL launched = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+        Check(launched != FALSE, "CuadernU.exe --calc-panel launched cleanly");
+        if (launched) {
+            const DWORD wr = WaitForSingleObject(pi.hProcess, 20000);
+            DWORD code = 999;
+            if (wr == WAIT_OBJECT_0) {
+                GetExitCodeProcess(pi.hProcess, &code);
+            } else {
+                TerminateProcess(pi.hProcess, 1);
+            }
+            Check(wr == WAIT_OBJECT_0 && code == 0, "CuadernU.exe --calc-panel exited cleanly with code 0");
+            Check(CountChildWebViewProcesses(pi.dwProcessId) == 0u, "CuadernU.exe --calc-panel spawned 0 msedgewebview2.exe processes");
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            Check(fs::exists(shotPng) && fs::file_size(shotPng) > 4096u,
+                  "CuadernU.exe --calc-panel produced valid PNG screenshot");
+            fs::remove(shotPng, ec);
+        }
+    }
+
     CoUninitialize();
 
     if (g_failures == 0) {

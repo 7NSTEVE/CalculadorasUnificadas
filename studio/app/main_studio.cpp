@@ -256,11 +256,19 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             0, kTopChromeH, kSidebarWidth, 500, hwnd, nullptr, cs->hInstance, st);
         st->hwndInspector = CreateWindowW(kInspectorClassName, L"", WS_CHILD,
             900, kTopChromeH, kInspectorWidth, 500, hwnd, nullptr, cs->hInstance, st);
+        st->hwndCalcPanel = CreateWindowW(kCalcPanelClassName, L"", WS_CHILD,
+            900, kTopChromeH, kCalcPanelWidth, 500, hwnd, nullptr, cs->hInstance, st);
         st->hwndViewport = CreateWindowW(kViewportClassName, L"", WS_CHILD | WS_VISIBLE,
             kSidebarWidth, kTopChromeH, 800, 500, hwnd, nullptr, cs->hInstance, st);
 
         st->renderer.AttachHwnd(st->hwndViewport, 800, 500);
         LoadStudioProfileAtStartup(st);
+        if (st->cliShowCalcPanel) {
+            st->parity.Sesion().calcQuickPanel.Show();
+        }
+        if (st->renderer.IsHardwareAccelerationEnabled()) {
+            SyncVitralCompositorHwMode(st, true);
+        }
         RebuildScaledUiFonts(st);
         st->vitralShell = std::make_unique<Vitral::Ui::VitralShell>(st->parity);
         if (st->vitralShell) {
@@ -337,20 +345,16 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_SYSKEYDOWN: {
         if (st && ((GetKeyState(VK_MENU) & 0x8000) != 0)) {
-            const auto actor = CuadernU::Core::IdentidadAgente::UsuarioLocal(true);
-            CuadernU::Core::ContextoComando ctx{ st->parity.Sesion(), &st->parity.Ajustes(), actor };
             if (wp == 'C') {
-                const auto res = st->parity.Comandos().Ejecutar("calculadora.alternar", ctx, nlohmann::json::object());
-                st->statusBannerUtf8 = res.mensaje;
-                InvalidateStatusOnly(st);
+                ExecuteToolbarCommand(st, CMD_TOGGLE_CALC_PANEL);
+                return 0;
+            }
+            if (wp == 'F') {
+                ExecuteToolbarCommand(st, CMD_QUICK_PHOTO_TRAY);
                 return 0;
             }
             if (wp >= '1' && wp <= '4') {
-                static const char* kModels[4] = { "fx-570LA X", "fx-570VN PLUS", "fx-CG50", "fx-991CW" };
-                const auto res = st->parity.Comandos().Ejecutar("calculadora.elegir_modelo", ctx,
-                    nlohmann::json{ { "modelo", kModels[wp - '1'] } });
-                st->statusBannerUtf8 = res.mensaje;
-                InvalidateStatusOnly(st);
+                ExecuteToolbarCommand(st, static_cast<WORD>(CMD_CALC_SELECT_570LAX + (wp - '1')));
                 return 0;
             }
         }
@@ -522,6 +526,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ExecuteToolbarCommand(st, sh.cmdId);
                 return 0;
             }
+        }
+        if (st->calcEdgeTabRc.right > st->calcEdgeTabRc.left && PtInRect(&st->calcEdgeTabRc, pt)) {
+            st->appearancePopoverOpen = false;
+            ExecuteToolbarCommand(st, CMD_TOGGLE_CALC_PANEL);
+            return 0;
         }
         if (st->appearancePopoverOpen) {
             st->appearancePopoverOpen = false;
@@ -697,17 +706,35 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == kTimerIdVideo) {
+            bool anyPlaying = false;
             if (st->videoPlayer.IsPlaying()) {
+                anyPlaying = true;
                 if (st->videoPlayer.TickAndDecodeFrame()) {
                     InvalidateViewportOnly(st);
                 }
                 if (!st->videoPlayer.IsPlaying()) {
-                    st->statusBannerUtf8 = "Reproducci\xC3\xB3n de video finalizada (0% CPU/GPU)";
+                    st->statusBannerUtf8 = "Reproducci\xC3\xB3n de video finalizada";
                     InvalidateViewportOnly(st);
                     InvalidateStatusOnly(st);
-                    SyncDynamicTimers(st);
                 }
-            } else {
+            }
+            auto& yt = st->parity.Sesion().youtubeSession;
+            if (yt.IsPlaying()) {
+                anyPlaying = true;
+                if (yt.TickMediaDecode()) {
+                    if (st->hwndInspector && IsWindowVisible(st->hwndInspector)) {
+                        InvalidateRect(st->hwndInspector, nullptr, FALSE);
+                    }
+                }
+                if (!yt.IsPlaying()) {
+                    st->statusBannerUtf8 = "Reproducci\xC3\xB3n de video de estudio finalizada";
+                    if (st->hwndInspector && IsWindowVisible(st->hwndInspector)) {
+                        InvalidateRect(st->hwndInspector, nullptr, FALSE);
+                    }
+                    InvalidateStatusOnly(st);
+                }
+            }
+            if (!anyPlaying || (!st->videoPlayer.IsPlaying() && !yt.IsPlaying())) {
                 SyncDynamicTimers(st);
             }
             return 0;
@@ -881,6 +908,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             st->htmlHost.Shutdown();
             CommitInlineTextEdit(st, true);
             st->speechSynth.Shutdown();
+            st->airDropServer.Stop();
+            st->whiteboardInbox.Stop();
             st->lanServer.Stop();
             PersistStudioProfileNow(st);
             if (st->audioSession.IsContinuousRecording()) st->audioSession.StopContinuousMicRecording();
@@ -888,6 +917,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             st->projectorWnd.Close();
             st->pageCache.Shutdown();
             WinRtPdfRenderer::ClearOpenDocumentCache();
+            st->vitralCompositor.Shutdown();
+            st->vitralWetInkEnabled = false;
             st->renderer.DiscardDeviceResources();
             if (st->hUiFont)      { DeleteObject(st->hUiFont);      st->hUiFont = nullptr; }
             if (st->hUiBoldFont)  { DeleteObject(st->hUiBoldFont);  st->hUiBoldFont = nullptr; }
@@ -934,6 +965,8 @@ void ParseCliArgs(StudioAppState* st, std::wstring& outOpenPath, std::string& ou
             st->cliWinHeight = std::clamp(_wtoi(argv[++i]), 360, 2160);
         } else if (arg == L"--calc-card" && i + 1 < argc) {
             st->cliCalcCardSpec = WideToUtf8(argv[++i]);
+        } else if (arg == L"--calc-panel") {
+            st->cliShowCalcPanel = true;
         } else if (arg == L"--showcase-stem") {
             st->showcaseStemCli = true;
             outMode = "canvas";
@@ -1302,6 +1335,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     registerCls(kViewportClassName, ViewportWndProc, LoadCursorW(nullptr, IDC_CROSS), true, false);
     registerCls(kSidebarClassName, SidebarWndProc, LoadCursorW(nullptr, IDC_ARROW));
     registerCls(kInspectorClassName, InspectorWndProc, LoadCursorW(nullptr, IDC_ARROW));
+    registerCls(kCalcPanelClassName, CalcPanelWndProc, LoadCursorW(nullptr, IDC_ARROW));
+    registerCls(kQuickPhotoClassName, QuickPhotoTrayWndProc, LoadCursorW(nullptr, IDC_ARROW));
     registerCls(kPromptClassName, PromptWndProc, LoadCursorW(nullptr, IDC_ARROW));
 
     {

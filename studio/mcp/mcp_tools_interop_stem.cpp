@@ -543,8 +543,10 @@ void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ct
                 return McpToolResult::OkWithImage({ { "slide_index", idx }, { "path", WideToUtf8(outW) }, { "presenter_mode", true } }, std::move(png));
             }
             if (action == "keylog_presenter_export") {
+                const std::string expr = args.value("expression", "");
+                if (expr.empty()) return McpToolResult::Err("Falta el argumento 'expression'.");
                 const auto plan = CalcBridge::TranslateExpressionToCasioKeys(
-                    args.value("expression", "sin(30)+2^3"),
+                    expr,
                     args.value("model", "fx-991CW"));
                 auto pres = CalcBridge::BuildKeyLogPresenterFromPlan(plan);
                 json steps = json::array();
@@ -801,7 +803,7 @@ void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ct
                 return McpToolResult::Ok({ { "path", WideToUtf8(outW) } });
             }
             if (action == "export_universal_pkg") {
-                const std::string ext = args.value("format_ext", ".nebo");
+                const std::string ext = args.value("format_ext", ".cuadernu-pkg");
                 const std::wstring outW = ctx.ResolveArtifactPathW(args.value("path", ""), s->sessionId, ext);
                 const bool ok = UniversalFormatsInterop::ExportUniversalNotePackage(s->doc, outW, ext, &err);
                 return ok ? McpToolResult::Ok({ { "path", WideToUtf8(outW) } }) : McpToolResult::Err(err);
@@ -958,8 +960,10 @@ void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ct
                 return McpToolResult::Ok({ { "ok", resp.ok }, { "context", resp.contextSummaryUtf8 }, { "hints", std::move(hints) } });
             }
             if (action == "sample_plot_2d") {
+                const std::string expr = args.value("expr", "");
+                if (expr.empty()) return McpToolResult::Err("Falta el argumento 'expr'.");
                 const auto pts = Cas::SampleFunction2D(
-                    args.value("expr", "sin(x)"), args.value("var", "x"),
+                    expr, args.value("var", "x"),
                     args.value("x_min", -6.28), args.value("x_max", 6.28),
                     static_cast<std::size_t>(std::clamp(args.value("samples", 64), 4, 512)), env);
                 json arr = json::array();
@@ -967,8 +971,10 @@ void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ct
                 return McpToolResult::Ok({ { "count", arr.size() }, { "points", std::move(arr) } });
             }
             if (action == "sample_plot_3d") {
+                const std::string expr = args.value("expr", "");
+                if (expr.empty()) return McpToolResult::Err("Falta el argumento 'expr'.");
                 const auto pts = Cas::SampleSurface3D(
-                    args.value("expr", "sin(x)*cos(y)"),
+                    expr,
                     args.value("x_min", -3.0), args.value("x_max", 3.0), 16,
                     args.value("y_min", -3.0), args.value("y_max", 3.0), 16, env);
                 json arr = json::array();
@@ -1061,7 +1067,8 @@ void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ct
                 return McpToolResult::Ok({ { "variables", std::move(arr) } });
             }
             if (action == "add_formula_node") {
-                const std::string expr = args.value("expr", "x = 2 + 2");
+                const std::string expr = args.value("expr", "");
+                if (expr.empty()) return McpToolResult::Err("Falta el argumento 'expr'.");
                 const auto ev = Cas::EvaluateExpression(expr, env);
                 AnnotationObject o{};
                 o.id = s->doc.AllocateObjectId();
@@ -1078,13 +1085,15 @@ void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ct
                 return McpToolResult::Ok({ { "object_id", o.id }, { "ok", ev.ok }, { "result", o.evaluatedResultUtf8 } });
             }
             if (action == "add_plot_node") {
+                const std::string expr = args.value("expr", "");
+                if (expr.empty()) return McpToolResult::Err("Falta el argumento 'expr'.");
                 AnnotationObject o{};
                 o.id = s->doc.AllocateObjectId();
                 o.zOrder = s->doc.AllocateZOrder();
                 o.layerId = s->doc.ActiveLayerId();
                 o.kind = ObjectKind::PlotBlock;
                 o.bounds = { args.value("x", 72.0), args.value("y", 160.0), args.value("w", 400.0), args.value("h", 240.0) };
-                o.formulaExprUtf8 = args.value("expr", "sin(x)");
+                o.formulaExprUtf8 = expr;
                 o.plotConfigUtf8 = json{
                     { "expr", o.formulaExprUtf8 },
                     { "xMin", args.value("x_min", -6.28) },
@@ -1296,10 +1305,12 @@ void RegisterInteropAndStemTools(McpProtocolRouter& router, McpServerContext& ct
                 });
             }
             if (action == "add_calc_card") {
+                const std::string expr = args.value("expr", "");
+                if (expr.empty()) return McpToolResult::Err("Falta el argumento 'expr'.");
                 auto s = ctx.GetOrCreateSession(args);
                 const ObjectTarget tgt = TargetFromArgs(args, s->doc);
                 const auto plan = CalcBridge::TranslateExpressionToCasioKeys(
-                    args.value("expr", "sin(30)+2"), args.value("model", "fx-991CW"), env);
+                    expr, args.value("model", "fx-991CW"), env);
                 AnnotationObject o{};
                 o.id = s->doc.AllocateObjectId();
                 o.zOrder = s->doc.AllocateZOrder();

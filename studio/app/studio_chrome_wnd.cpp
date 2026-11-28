@@ -985,12 +985,22 @@ void LayoutMainChildren(StudioAppState* st) {
         zx += bw + S(2);
     }
 
-    // 5. Optional Document Tabs Strip + Search bar
+    // Optional Docked 4-Casio Quick Panel (exact fit width to active Casio faceplate, zero whitespace)
+    const bool showCalcPanel = st->parity.Sesion().calcQuickPanel.IsVisible() && !st->focusMode && w >= S(720);
+    const int calcPanelH = (std::max)(100, h - topH - botH);
+    const int activeCalcIdx = CasioModelToRealIndex(st->parity.Sesion().calcQuickPanel.ActiveModel());
+    const int calcW = showCalcPanel ? ComputeFitCalcPanelWidth(activeCalcIdx, calcPanelH, dpi) : 0;
+    const bool showCalcEdgeTab = !st->focusMode && !showCalcPanel && w >= S(640);
+    const int calcTabStripW = showCalcEdgeTab ? S(kCalcEdgeTabWidth) : 0;
+    const int rightPanelsW = inspW + calcW + calcTabStripW;
+
+    // 5. Optional Document Tabs Strip + Search bar (respects right Casio/Inspector panels — zero overlap!)
     st->docTabRects.clear();
     const int tabStripH = (st->tabs.size() > 1) ? S(28) : 0;
     if (tabStripH > 0) {
         int tx = sideW + S(10);
-        const int maxTabW = (std::max)(S(80), (std::min)(S(180), (w - sideW - inspW - S(24)) / static_cast<int>(st->tabs.size())));
+        const int availTabW = (std::max)(S(80), w - sideW - rightPanelsW - S(24));
+        const int maxTabW = (std::max)(S(64), (std::min)(S(180), availTabW / static_cast<int>(st->tabs.size())));
         for (std::size_t ti = 0; ti < st->tabs.size(); ++ti) {
             st->docTabRects.push_back(RECT{ tx, topH + S(3), tx + maxTabW - S(4), topH + tabStripH - S(2) });
             tx += maxTabW;
@@ -1000,8 +1010,8 @@ void LayoutMainChildren(StudioAppState* st) {
     const int searchBandH = st->searchVisible ? S(38) : 0;
     if (st->hwndSearchEdit) {
         if (st->searchVisible) {
-            const int sx = (std::max)(sideW + S(22), w - inspW - S(340));
-            const int sw = (std::max)(S(140), (w - inspW - S(122)) - sx);
+            const int sx = (std::max)(sideW + S(22), w - rightPanelsW - S(340));
+            const int sw = (std::max)(S(140), (w - rightPanelsW - S(122)) - sx);
             MoveWindow(st->hwndSearchEdit, sx, topH + tabStripH + S(10), sw, S(18), TRUE);
             ShowWindow(st->hwndSearchEdit, SW_SHOW);
         } else {
@@ -1015,7 +1025,7 @@ void LayoutMainChildren(StudioAppState* st) {
     // Optional Vertical Tool Rail
     const int railW = (st->uiPrefs.toolbarOrientation == 1 || st->uiPrefs.toolbarOrientation == 2) ? S(44) : 0;
     const int vpLeft = sideW + ((st->uiPrefs.toolbarOrientation == 1) ? railW : 0);
-    const int vpRightEdge = w - inspW - ((st->uiPrefs.toolbarOrientation == 2) ? railW : 0);
+    const int vpRightEdge = w - inspW - calcW - calcTabStripW - ((st->uiPrefs.toolbarOrientation == 2) ? railW : 0);
     if (railW > 0) {
         const int railX = (st->uiPrefs.toolbarOrientation == 1) ? (sideW + S(6)) : (vpRightEdge + S(6));
         int ry = contentTop + S(12);
@@ -1043,15 +1053,34 @@ void LayoutMainChildren(StudioAppState* st) {
             ShowWindow(st->hwndInspector, SW_HIDE);
         }
     }
+    if (st->hwndCalcPanel) {
+        if (calcW > 0) {
+            ShowWindow(st->hwndCalcPanel, SW_SHOW);
+            MoveWindow(st->hwndCalcPanel, w - inspW - calcW, topH, calcW, (std::max)(100, h - topH - botH), TRUE);
+        } else {
+            ShowWindow(st->hwndCalcPanel, SW_HIDE);
+        }
+    }
+    if (showCalcEdgeTab) {
+        const int tabX0 = w - inspW - calcTabStripW;
+        const int tabH = (std::min)(S(92), (std::max)(S(56), contentH / 3));
+        const int tabY0 = contentTop + (contentH - tabH) / 2;
+        st->calcEdgeTabRc = { tabX0, tabY0, w - inspW, tabY0 + tabH };
+    } else {
+        st->calcEdgeTabRc = {};
+    }
     if (st->hwndViewport) {
         const int vw = (std::max)(120, vpRightEdge - vpLeft);
         MoveWindow(st->hwndViewport, vpLeft, contentTop, vw, contentH, TRUE);
         st->renderer.Resize(vw, contentH);
+        if (st->vitralCompositor.IsAttached()) {
+            st->vitralCompositor.Resize(vw, contentH);
+        }
     }
 
     const int popW = S(304);
     const int popH = S(248);
-    const int vpRight = w - inspW;
+    const int vpRight = w - inspW - calcW;
     const int popX = (std::max)(sideW + S(12), vpRight - popW - S(16));
     const int popY = contentTop + S(8);
     st->appearancePopoverRc = { popX, popY, popX + popW, popY + popH };
@@ -1088,6 +1117,11 @@ void InvalidateViews(StudioAppState* st) {
     if (st->hwndViewport) InvalidateRect(st->hwndViewport, nullptr, FALSE);
     if (st->hwndSidebar && IsWindowVisible(st->hwndSidebar)) InvalidateRect(st->hwndSidebar, nullptr, FALSE);
     if (st->hwndInspector && IsWindowVisible(st->hwndInspector)) InvalidateRect(st->hwndInspector, nullptr, FALSE);
+    if (st->hwndCalcPanel && IsWindowVisible(st->hwndCalcPanel)) InvalidateRect(st->hwndCalcPanel, nullptr, FALSE);
+    if (st->hwndMain && st->calcEdgeTabRc.right > st->calcEdgeTabRc.left) {
+        RECT edgeStrip{ st->calcEdgeTabRc.left, 0, st->calcEdgeTabRc.right, 4096 };
+        InvalidateRect(st->hwndMain, &edgeStrip, FALSE);
+    }
     if (st->projectorWnd.IsOpen()) {
         ViewportOverlayState pv{};
         PopulateViewportOverlay(st, pv);
@@ -1178,7 +1212,7 @@ void SyncDynamicTimers(StudioAppState* st) {
     }
 
     // 3. Native Video timer: 30 fps ONLY while actively playing & not minimized
-    const bool needVideo = !st->isMinimized && st->videoPlayer.IsPlaying();
+    const bool needVideo = !st->isMinimized && (st->videoPlayer.IsPlaying() || st->parity.Sesion().youtubeSession.IsPlaying());
     if (needVideo && !st->timerVideoActive) {
         SetTimer(st->hwndMain, kTimerIdVideo, 33, nullptr);
         st->timerVideoActive = true;
@@ -1982,7 +2016,7 @@ void PaintAppearancePopoverOnHdc(StudioAppState* st, HDC hdcTarget, int clientW,
         Gdiplus::SolidBrush kb(Gdiplus::Color(255, 255, 255, 255));
         g.FillEllipse(&kb, kx, ty0 + static_cast<float>(S(2)), knobD, knobD);
     };
-    drawToggleRow(pr.top + S(88),  L"Modo 0% GPU (Direct2D SW)", !st->renderer.IsHardwareAccelerationEnabled());
+    drawToggleRow(pr.top + S(88),  L"Renderizado por software (D2D)", !st->renderer.IsHardwareAccelerationEnabled());
     drawToggleRow(pr.top + S(120), L"Reducir transparencia (Mica)", st->glassSettings.reduceTransparency);
     drawToggleRow(pr.top + S(152), L"Aumentar contraste", st->glassSettings.increaseContrast);
 
@@ -2160,7 +2194,7 @@ LRESULT CALLBACK SidebarWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             drawRow(L"Tinta y Objetos",        UiGlass::IconId::PenTool,             pal.accentBlue,   st->inspectorVisible && st->inspectorTab == 0, 0, 0);
             drawRow(L"Ingenier\u00EDa STEM",   UiGlass::IconId::StemAtom,            pal.accentGreen,  st->inspectorVisible && st->inspectorTab == 2, 0, 2);
             drawRow(L"IA y Estudio",           UiGlass::IconId::StudySparkles,       pal.accentPurple, st->inspectorVisible && st->inspectorTab == 3, 0, 3);
-            drawRow(L"Accesibilidad y 0% GPU", UiGlass::IconId::AccessibilityPerson, pal.accentTeal,   st->inspectorVisible && st->inspectorTab == 4, 0, 4);
+            drawRow(L"Accesibilidad y Gr\x00E1""ficos", UiGlass::IconId::AccessibilityPerson, pal.accentTeal,   st->inspectorVisible && st->inspectorTab == 4, 0, 4);
             drawRow(L"Capas, Audio y TEC",     UiGlass::IconId::AcademicCap,         pal.accentOrange, st->inspectorVisible && st->inspectorTab == 5, 0, 5);
 
             y += S(4); drawHairline();
@@ -2345,6 +2379,108 @@ LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     st->inspectorScrollY = 0;
                     InvalidateRect(hwnd, nullptr, FALSE);
                     if (st->hwndSidebar && IsWindowVisible(st->hwndSidebar)) InvalidateRect(st->hwndSidebar, nullptr, FALSE);
+                } else if (!hit.parityCmdId.empty()) {
+                    const std::string pcid = hit.parityCmdId;
+                    auto& yt = st->parity.Sesion().youtubeSession;
+                    if (pcid == "youtube.abrir") {
+                        std::wstring urlW;
+                        if (ShowTextPrompt(st->hwndMain, L"Abrir Video de YouTube",
+                            L"Enlace de YouTube (https://youtu.be/...):", urlW) && !urlW.empty()) {
+                            const std::string urlUtf8 = WideToUtf8(urlW);
+                            YoutubeNative::YoutubeVideoMetadata meta{};
+                            const auto rSt = YoutubeNative::ResolveLiveViaYtDlp(urlUtf8, meta);
+                            st->lastYoutubeFallbackUrlUtf8 = meta.fallbackSystemBrowserUrl;
+                            if (rSt == YoutubeNative::YoutubeResolveStatus::Ok &&
+                                yt.OpenFromMetadata(std::move(meta), 0) == YoutubeNative::YoutubeResolveStatus::Ok) {
+                                if (const auto* sVar = yt.ActiveStream(); sVar && !sVar->streamUrlUtf8.empty()) {
+                                    yt.OpenMediaFoundationSource(Utf8ToWide(sVar->streamUrlUtf8));
+                                }
+                                st->statusBannerUtf8 = "Video YouTube cargado en visor nativo";
+                            } else {
+                                st->statusBannerUtf8 = meta.diagnosticUtf8.empty()
+                                    ? "No se pudo resolver flujo directo; usa 'Abrir en Navegador'."
+                                    : meta.diagnosticUtf8;
+                            }
+                        }
+                    } else if (pcid == "youtube.abrir_local") {
+                        static constexpr COMDLG_FILTERSPEC kVidFilters[] = {
+                            { L"Videos (*.mp4;*.wmv;*.mkv;*.avi)", L"*.mp4;*.wmv;*.mkv;*.avi" }
+                        };
+                        std::vector<std::wstring> paths;
+                        if (ShowOpenDialog(st->hwndMain, L"Abrir video local", kVidFilters, 1, paths, false) && !paths.empty()) {
+                            std::string mfErr;
+                            if (yt.OpenMediaFoundationSource(paths[0], &mfErr)) {
+                                st->statusBannerUtf8 = "Video local cargado y listo";
+                            } else {
+                                st->statusBannerUtf8 = mfErr.empty() ? "No se pudo abrir el video local." : mfErr;
+                            }
+                        }
+                    } else if (pcid == "youtube.reproducir_pausar") {
+                        yt.TogglePlayPause();
+                        st->statusBannerUtf8 = yt.IsPlaying() ? "Reproduciendo video nativo" : "Video en pausa";
+                        SyncDynamicTimers(st);
+                    } else if (pcid == "youtube.capturar_fotograma") {
+                        SyncGuiToParity(st);
+                        const auto actor = CuadernU::Core::IdentidadAgente::UsuarioLocal(true);
+                        CuadernU::Core::ContextoComando ctx{ st->parity.Sesion(), &st->parity.Ajustes(), actor };
+                        const auto res = st->parity.Comandos().Ejecutar("youtube.capturar_fotograma", ctx, nlohmann::json::object());
+                        SyncParityToGui(st);
+                        st->statusBannerUtf8 = res.mensaje;
+                    } else if (pcid == "youtube.abrir_navegador") {
+                        const std::string url = !yt.Metadata().fallbackSystemBrowserUrl.empty()
+                            ? yt.Metadata().fallbackSystemBrowserUrl
+                            : st->lastYoutubeFallbackUrlUtf8;
+                        if (IsSafeExternalLinkUrl(url)) {
+                            ShellExecuteW(st->hwndMain, L"open", Utf8ToWide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                        }
+                    } else if (pcid == "ia.agente_ejecutar") {
+                        std::wstring goalW;
+                        if (ShowTextPrompt(st->hwndMain, L"Agente Aut\u00F3nomo de Cuaderno",
+                            L"Objetivo para el agente IA:", goalW) && !goalW.empty()) {
+                            SyncGuiToParity(st);
+                            std::string cfgErr;
+                            auto planner = AiCanvas::CreateVaultLlmPlanner(st->aiVault, &cfgErr);
+                            if (!planner) {
+                                st->lastAiAgentDiagUtf8 = cfgErr;
+                                st->statusBannerUtf8 = cfgErr;
+                            } else {
+                                if (!st->liveAiAgent) {
+                                    st->liveAiAgent = std::make_unique<AiCanvas::AutonomousNotebookAgent>(st->parity);
+                                }
+                                const std::uint32_t safeScopes =
+                                    CuadernU::Core::MaskOf(CuadernU::Core::AmbitoPermiso::Leer) |
+                                    CuadernU::Core::MaskOf(CuadernU::Core::AmbitoPermiso::EditarContenido);
+                                st->liveAiAgent->Configure(st->aiVault.ActiveProviderId(), AiCanvas::AgentAutonomyLevel::Live,
+                                    { 6, 30000, 16000 }, safeScopes);
+                                const auto rep = st->liveAiAgent->RunTask(WideToUtf8(goalW), planner);
+                                SyncParityToGui(st);
+                                st->lastAiAgentDiagUtf8 = rep.completed
+                                    ? ("Agente complet\xC3\xB3 " + std::to_string(rep.stepsExecuted) + " paso(s).")
+                                    : (rep.stoppedByUser ? "Agente detenido por el usuario."
+                                       : (rep.auditTrail.empty() ? "Sin pasos v\xC3\xA1lidos del proveedor IA."
+                                          : rep.auditTrail.back().diagnosticUtf8));
+                                st->statusBannerUtf8 = st->lastAiAgentDiagUtf8;
+                            }
+                        }
+                    } else if (pcid == "ia.agente_detener") {
+                        if (st->liveAiAgent) st->liveAiAgent->RequestStop();
+                        st->parity.Sesion().agentStopRequested = true;
+                        st->lastAiAgentDiagUtf8 = "Agente detenido.";
+                        st->statusBannerUtf8 = st->lastAiAgentDiagUtf8;
+                    } else if (pcid == "ia.agente_revertir") {
+                        std::size_t rev = 0;
+                        if (st->liveAiAgent) rev += st->liveAiAgent->RevertAllAgentActions();
+                        SyncGuiToParity(st);
+                        const auto actor = CuadernU::Core::IdentidadAgente::UsuarioLocal(true);
+                        CuadernU::Core::ContextoComando ctx{ st->parity.Sesion(), &st->parity.Ajustes(), actor };
+                        const auto res = st->parity.Comandos().Ejecutar("ia.agente_revertir", ctx, nlohmann::json::object());
+                        SyncParityToGui(st);
+                        rev += res.datos.value("revertidos", std::size_t{ 0 });
+                        st->lastAiAgentDiagUtf8 = "Revertidos " + std::to_string(rev) + " objeto(s) del agente.";
+                        st->statusBannerUtf8 = st->lastAiAgentDiagUtf8;
+                    }
+                    UpdateWindowTitle(st);
+                    InvalidateViews(st);
                 } else if (hit.cmdId != 0) {
                     ExecuteToolbarCommand(st, hit.cmdId);
                 }
@@ -2563,6 +2699,61 @@ LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 y += bh + S(6);
             };
 
+            auto drawParityBtn = [&](const wchar_t* lbl, const char* parityId, bool primary = false) {
+                const int bh = S(28);
+                RECT br{ padX, y, w - padX, y + bh };
+                const int hitIdx = static_cast<int>(st->inspectorHits.size());
+                if (br.bottom >= contentTop && br.top <= h) {
+                    st->inspectorHits.push_back({ br, 0, -1, parityId });
+                    const bool hov = (hitIdx == st->inspectorHoverIdx);
+                    Gdiplus::GraphicsPath bp;
+                    UiGlass::AddRoundPath(bp, static_cast<float>(br.left), static_cast<float>(br.top),
+                        static_cast<float>(br.right - br.left), static_cast<float>(br.bottom - br.top), static_cast<float>(S(7)));
+                    Gdiplus::SolidBrush bb(primary
+                        ? UiGlass::ToGdip(pal.accentBlue)
+                        : UiGlass::ToGdip(hov ? pal.glassPillHover : pal.contentCard));
+                    g.FillPath(&bb, &bp);
+                    if (!primary) {
+                        Gdiplus::Pen bpen(UiGlass::ToGdip(pal.borderSubtle), 1.0f);
+                        g.DrawPath(&bpen, &bp);
+                    }
+                    SelectObject(mem, primary && st->hUiBoldFont ? st->hUiBoldFont : (st->hUiSmallFont ? st->hUiSmallFont : st->hUiFont));
+                    SetTextColor(mem, primary ? RGB(255, 255, 255) : pal.labelPrimary.ToColorRef());
+                    RECT tx{ br.left + S(8), br.top, br.right - S(8), br.bottom };
+                    DrawTextW(mem, lbl, -1, &tx, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+                y += bh + S(6);
+            };
+
+            auto drawParityBtnPair = [&](const wchar_t* l1, const char* p1, const wchar_t* l2, const char* p2) {
+                const int bh = S(26);
+                const int gap = S(6);
+                const int bw = (bodyW - gap) / 2;
+                RECT b1{ padX, y, padX + bw, y + bh };
+                RECT b2{ padX + bw + gap, y, w - padX, y + bh };
+                auto paintOne = [&](const RECT& br, const wchar_t* lbl, const char* pid) {
+                    const int hitIdx = static_cast<int>(st->inspectorHits.size());
+                    if (br.bottom >= contentTop && br.top <= h) {
+                        st->inspectorHits.push_back({ br, 0, -1, pid });
+                        const bool hov = (hitIdx == st->inspectorHoverIdx);
+                        Gdiplus::GraphicsPath bp;
+                        UiGlass::AddRoundPath(bp, static_cast<float>(br.left), static_cast<float>(br.top),
+                            static_cast<float>(br.right - br.left), static_cast<float>(br.bottom - br.top), static_cast<float>(S(6)));
+                        Gdiplus::SolidBrush bb(UiGlass::ToGdip(hov ? pal.glassPillHover : pal.contentCard));
+                        g.FillPath(&bb, &bp);
+                        Gdiplus::Pen bpen(UiGlass::ToGdip(pal.borderSubtle), 1.0f);
+                        g.DrawPath(&bpen, &bp);
+                        SelectObject(mem, st->hUiSmallFont ? st->hUiSmallFont : st->hUiFont);
+                        SetTextColor(mem, pal.labelPrimary.ToColorRef());
+                        RECT tx{ br.left + S(4), br.top, br.right - S(4), br.bottom };
+                        DrawTextW(mem, lbl, -1, &tx, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
+                };
+                paintOne(b1, l1, p1);
+                paintOne(b2, l2, p2);
+                y += bh + S(6);
+            };
+
             if (st->inspectorTab == 0) {
                 // TAB 0: Tinta, Objetos y Multimedia Contextual
                 const AnnotationObject* selObj = (st->selectedObjectId != 0)
@@ -2572,20 +2763,20 @@ LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     drawSecHdr(L"Objeto Seleccionado", UiGlass::IconId::SlidersGlass, pal.accentBlue);
                     if (selObj->kind == ObjectKind::VideoClip) {
                         const bool playing = st->videoPlayer.IsPlaying() && st->videoPlayer.ActiveObjectId() == selObj->id;
-                        drawBadge(playing ? L"Video reproduciendo" : L"Video pausado (0% CPU/GPU)", pal.accentRed);
+                        drawBadge(playing ? L"Video reproduciendo" : L"Video en pausa", pal.accentRed);
                         drawBtn(playing ? L"Pausar Video" : L"Reproducir Video", CMD_MEDIA_PLAY_PAUSE, true);
                         drawBtn(L"Capturar Fotograma como Imagen", CMD_MEDIA_CAPTURE_FRAME);
                     } else if (selObj->kind == ObjectKind::HtmlEmbed) {
                         const bool live = (st->activeHtmlObjectId == selObj->id);
-                        drawBadge(live ? L"HTML interactivo activo" : L"HTML congelado (~0% CPU)", pal.accentTeal);
-                        drawBtn(live ? L"Congelar HTML (0% GPU)" : L"Activar HTML Interactivo", CMD_HTML_FREEZE_RESUME, true);
+                        drawBadge(live ? L"HTML interactivo activo" : L"HTML congelado", pal.accentTeal);
+                        drawBtn(live ? L"Congelar HTML" : L"Activar HTML Interactivo", CMD_HTML_FREEZE_RESUME, true);
                         drawBtn(L"Capturar Vista como Imagen", CMD_MEDIA_CAPTURE_FRAME);
                     } else if (selObj->kind == ObjectKind::LinkCard) {
                         drawBadge(selObj->linkTargetPageIndex >= 0
                             ? (L"Enlace interno -> P\u00E1g. " + std::to_wstring(selObj->linkTargetPageIndex + 1))
                             : Utf8ToWide(ExtractUrlDomainUtf8(selObj->linkUrlUtf8)), pal.accentBlue);
                     } else if (IsAnimatedGifObject(st->doc, *selObj)) {
-                        drawBtn(selObj->gifPaused ? L"Reanudar GIF Animado" : L"Pausar GIF Animado (0% CPU)", CMD_MEDIA_PLAY_PAUSE, true);
+                        drawBtn(selObj->gifPaused ? L"Reanudar GIF Animado" : L"Pausar GIF Animado", CMD_MEDIA_PLAY_PAUSE, true);
                     }
                     drawBtnPair(L"Duplicar", CMD_DUPLICATE_OBJECTS, L"Fijar/Desfijar", CMD_TOGGLE_LOCK_IN_PLACE);
                     drawDivider();
@@ -2594,6 +2785,43 @@ LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 drawSecHdr(L"Multimedia en Lienzo", UiGlass::IconId::VideoPlay, pal.accentRed);
                 drawBtnPair(L"+ Enlace", CMD_INSERT_LINK_CARD, L"+ Video", CMD_INSERT_VIDEO_CLIP);
                 drawBtnPair(L"+ GIF", CMD_INSERT_GIF, L"+ HTML", CMD_INSERT_HTML_EMBED);
+                drawDivider();
+
+                // Native Video / YouTube Study Player (Zero WebView)
+                drawSecHdr(L"Video / YouTube", UiGlass::IconId::VideoPlay, pal.accentBlue);
+                const auto& yt = st->parity.Sesion().youtubeSession;
+                if (yt.HasRealDecodedFrame()) {
+                    const auto& fr = yt.CurrentFrameBgra();
+                    const int vidH = (std::max)(S(96), (bodyW * 9) / 16);
+                    RECT vrc{ padX, y, w - padX, y + vidH };
+                    if (vrc.bottom >= contentTop && vrc.top <= h) {
+                        BITMAPINFO bmi{};
+                        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        bmi.bmiHeader.biWidth = fr.width;
+                        bmi.bmiHeader.biHeight = -fr.height;
+                        bmi.bmiHeader.biPlanes = 1;
+                        bmi.bmiHeader.biBitCount = 32;
+                        bmi.bmiHeader.biCompression = BI_RGB;
+                        SetStretchBltMode(mem, HALFTONE);
+                        StretchDIBits(mem, vrc.left, vrc.top, vrc.right - vrc.left, vrc.bottom - vrc.top,
+                            0, 0, fr.width, fr.height, fr.pixels.data(), &bmi, DIB_RGB_COLORS, SRCCOPY);
+                        Gdiplus::Pen vpen(UiGlass::ToGdip(pal.borderSubtle), 1.0f);
+                        g.DrawRectangle(&vpen, static_cast<int>(vrc.left), static_cast<int>(vrc.top),
+                            static_cast<int>(vrc.right - vrc.left), static_cast<int>(vrc.bottom - vrc.top));
+                    }
+                    y += vidH + S(6);
+                    drawBadge(yt.IsPlaying() ? L"Reproduciendo video" : L"Video en pausa", pal.accentGreen);
+                } else {
+                    drawInfoText(L"Sin video activo. Abre un archivo MP4 o un enlace de YouTube.", 2);
+                }
+                drawParityBtnPair(L"Abrir YouTube...", "youtube.abrir", L"Abrir MP4...", "youtube.abrir_local");
+                if (yt.IsLoaded()) {
+                    drawParityBtnPair(yt.IsPlaying() ? L"Pausar" : L"Reproducir", "youtube.reproducir_pausar",
+                        L"Capturar Fotograma", "youtube.capturar_fotograma");
+                }
+                if (!yt.Metadata().fallbackSystemBrowserUrl.empty() || !st->lastYoutubeFallbackUrlUtf8.empty()) {
+                    drawParityBtn(L"Abrir en Navegador del Sistema", "youtube.abrir_navegador");
+                }
                 drawDivider();
 
                 drawSecHdr(L"Tinta, Escritura y HTR", UiGlass::IconId::PenTool, pal.accentBlue);
@@ -2651,12 +2879,18 @@ LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 // TAB 3: IA Multi-Proveedor y Apoyo al Estudio
                 drawSecHdr(L"Proveedores de IA", UiGlass::IconId::KeyVault, pal.accentPurple);
                 const auto* actP = st->aiVault.FindProvider(st->aiVault.ActiveProviderId());
-                const std::wstring provBadge = (st->aiVault.IsEnabled() && actP)
+                const bool hasRealProvider = st->aiVault.IsEnabled() && st->aiVault.HasConfiguredCloudOrLocalProvider();
+                const std::wstring provBadge = (hasRealProvider && actP)
                     ? Utf8ToWide("Activo: " + actP->displayNameUtf8)
-                    : L"Modo Local Determinista (BM25)";
-                drawBadge(provBadge, st->aiVault.IsEnabled() ? pal.accentGreen : pal.accentBlue);
+                    : L"Sin clave API configurada";
+                drawBadge(provBadge, hasRealProvider ? pal.accentGreen : pal.accentBlue);
                 drawBtn(L"Pizarra Tutor Audiovisual...", CMD_TUTOR_WHITEBOARD_OPEN, true);
                 drawBtn(L"Configurar Claves API de IA...", CMD_AI_PROVIDERS_VAULT);
+                drawParityBtn(L"Ejecutar Agente en Cuaderno...", "ia.agente_ejecutar");
+                drawParityBtnPair(L"Detener Agente", "ia.agente_detener", L"Revertir IA", "ia.agente_revertir");
+                if (!st->lastAiAgentDiagUtf8.empty()) {
+                    drawInfoText(Utf8ToWide(st->lastAiAgentDiagUtf8), 2);
+                }
                 drawBtn(L"Consulta IA con Citas", CMD_GROUNDED_AI_CITATIONS);
                 drawBtnPair(L"Tutor Socr\u00E1tico", CMD_STUDY_TUTOR_STEP, L"Revisar Pasos", CMD_CHECK_MY_WORK);
                 drawBtnPair(L"Extracto sin IA", CMD_SUMMARIZE_NOTES, L"Traducir ES/EN", CMD_TRANSLATE_SELECTION);
@@ -2672,7 +2906,7 @@ LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 // TAB 4: Accesibilidad Universal, Rendimiento 0% GPU y Seguridad
                 drawSecHdr(L"Rendimiento y GPU", UiGlass::IconId::SettingsGear, pal.accentGreen);
                 const bool isSw = !st->renderer.IsHardwareAccelerationEnabled();
-                drawBadge(isSw ? L"Modo Ultra Eficiente \u00B7 0% GPU activo" : L"Aceleraci\u00F3n GPU (opcional)", isSw ? pal.accentGreen : pal.accentOrange);
+                drawBadge(isSw ? L"Modo de gr\u00E1ficos: Software (D2D)" : L"Aceleraci\u00F3n GPU (opcional)", isSw ? pal.accentGreen : pal.accentOrange);
                 PROCESS_MEMORY_COUNTERS pmc{};
                 std::wstring ramW = L"Cach\u00E9s acotadas (64 MB)";
                 if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
@@ -2682,7 +2916,7 @@ LRESULT CALLBACK InspectorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     ramW = Utf8ToWide(mbBuf);
                 }
                 drawInfoText(ramW, 1);
-                drawBtnPair(isSw ? L"Activar GPU" : L"Modo 0% GPU", CMD_TOGGLE_GPU_ACCEL, L"Liberar RAM", CMD_MEDIA_TRIM_MEMORY);
+                drawBtnPair(isSw ? L"Activar GPU" : L"Modo Software", CMD_TOGGLE_GPU_ACCEL, L"Liberar RAM", CMD_MEDIA_TRIM_MEMORY);
                 drawDivider();
 
                 drawSecHdr(L"Accesibilidad Universal", UiGlass::IconId::AccessibilityPerson, pal.accentTeal);
@@ -2988,8 +3222,13 @@ void PaintRibbonAndStatus(StudioAppState* st, HDC hdc) {
         };
 
         drawStatusPill(L"Ctrl+K", CMD_COMMAND_PALETTE, pal.accentBlue, false);
+        drawStatusPill(L"Fotos (Alt+F)", CMD_QUICK_PHOTO_TRAY, pal.accentTeal, false);
+        {
+            const bool calcOpen = st->parity.Sesion().calcQuickPanel.IsVisible();
+            drawStatusPill(calcOpen ? L"Casio: Abierta" : L"Casio (Alt+C)", CMD_TOGGLE_CALC_PANEL, pal.accentBlue, calcOpen);
+        }
         const bool isSwGpu = !st->renderer.IsHardwareAccelerationEnabled();
-        drawStatusPill(isSwGpu ? L"GPU 0%" : L"GPU HW", CMD_TOGGLE_GPU_ACCEL, isSwGpu ? pal.accentGreen : pal.accentOrange, true);
+        drawStatusPill(isSwGpu ? L"Software D2D" : L"GPU HW", CMD_TOGGLE_GPU_ACCEL, isSwGpu ? pal.accentGreen : pal.accentOrange, true);
         {
             const auto* actP = st->aiVault.FindProvider(st->aiVault.ActiveProviderId());
             const std::wstring aiTxt = (st->aiVault.IsEnabled() && actP)
@@ -3054,6 +3293,408 @@ void PaintRibbonAndStatus(StudioAppState* st, HDC hdc) {
         const int railW = S(44);
         const int railX = (st->uiPrefs.toolbarOrientation == 1) ? sideW : (w - inspW - railW);
         BitBlt(hdc, railX, topTotalH, railW, (std::max)(1, h - topTotalH - botStatusH), mem, railX, topTotalH, SRCCOPY);
+    }
+
+    // Discreet minimalist right-edge 4-Casio toggle handle (0% GPU/CPU when panel hidden)
+    if (st->calcEdgeTabRc.right > st->calcEdgeTabRc.left) {
+        const int stripX = st->calcEdgeTabRc.left;
+        const int stripW = st->calcEdgeTabRc.right - st->calcEdgeTabRc.left;
+        const int stripH = (std::max)(1, h - topTotalH - botStatusH);
+        Gdiplus::Graphics ge(hdc);
+        ge.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::SolidBrush stripBg(UiGlass::ToGdip(pal.sidebarBg));
+        ge.FillRectangle(&stripBg, stripX, topTotalH, stripW, stripH);
+        Gdiplus::Pen sep(UiGlass::ToGdip(pal.separator), 1.0f);
+        ge.DrawLine(&sep, static_cast<float>(stripX), static_cast<float>(topTotalH),
+            static_cast<float>(stripX), static_cast<float>(topTotalH + stripH));
+
+        const RECT& tr = st->calcEdgeTabRc;
+        Gdiplus::GraphicsPath pill;
+        UiGlass::AddRoundPath(pill, static_cast<float>(tr.left + 2), static_cast<float>(tr.top),
+            static_cast<float>(stripW - 4), static_cast<float>(tr.bottom - tr.top), static_cast<float>(S(6)));
+        Gdiplus::SolidBrush cardBr(UiGlass::ToGdip(pal.contentCard));
+        ge.FillPath(&cardBr, &pill);
+        Gdiplus::Pen cardPen(UiGlass::ToGdip(pal.borderSubtle), 1.0f);
+        ge.DrawPath(&cardPen, &pill);
+
+        const float cx = static_cast<float>(tr.left + tr.right) * 0.5f;
+        const float cy = static_cast<float>(tr.top + tr.bottom) * 0.5f;
+        UiGlass::DrawVectorIconGdiPlus(ge, UiGlass::IconId::Calculator, cx, cy - static_cast<float>(S(14)),
+            static_cast<float>(S(12)), UiGlass::ToGdip(pal.accentBlue), 1.45f);
+        // Subtle 3-bar grip indicator underneath vector icon
+        Gdiplus::Pen gripPen(UiGlass::ToGdip(pal.labelTertiary), 1.2f);
+        for (int gi = 0; gi < 3; ++gi) {
+            const float gy = cy + static_cast<float>(S(6 + gi * 5));
+            ge.DrawLine(&gripPen, cx - 4.0f, gy, cx + 4.0f, gy);
+        }
+    }
+}
+
+void SyncVitralCompositorHwMode(StudioAppState* st, bool enableHw) {
+    if (!st) return;
+    st->parity.Sesion().hardwareGpuEnabled = enableHw;
+    if (!enableHw) {
+        st->vitralWetInkEnabled = false;
+        if (st->vitralCompositor.IsAttached()) {
+            st->vitralCompositor.Shutdown();
+        }
+        return;
+    }
+    if (!st->hwndViewport) return;
+    RECT rc{};
+    GetClientRect(st->hwndViewport, &rc);
+    const int vw = (std::max)(64, static_cast<int>(rc.right - rc.left));
+    const int vh = (std::max)(64, static_cast<int>(rc.bottom - rc.top));
+    if (!st->vitralCompositor.IsAttached()) {
+        std::string err;
+        st->vitralWetInkEnabled = st->vitralCompositor.AttachHwnd(st->hwndViewport, vw, vh, true, &err);
+    } else {
+        st->vitralCompositor.Resize(vw, vh);
+        st->vitralWetInkEnabled = true;
+    }
+}
+
+LRESULT CALLBACK CalcPanelWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    return RealCasioCalcPanelWndProc(hwnd, msg, wp, lp);
+}
+
+// ---------------- Quick Camera & 7-10 Recent Photos Tray Modal (1-Click Insert) ----------------
+
+struct QuickPhotoTrayState {
+    StudioAppState* ownerSt = nullptr;
+    std::vector<DocStudio::WhiteboardGeometry::QuickPhotoCandidate> items;
+    bool cleanWhiteboard = false;
+    std::string infoBannerUtf8 = "Haz clic en cualquiera de las fotos recientes para insertarla al instante.";
+    int selectedIndex = -1;
+    bool browseFileRequested = false;
+
+    struct Hit { RECT rc{}; int kind = 0; int index = -1; }; // kind: 1=Camera, 2=WifiQR, 3=Refresh, 4=ToggleClean, 5=Browse, 6=PhotoCard
+    std::vector<Hit> hits;
+};
+
+static void RefreshQuickPhotoTrayItems(QuickPhotoTrayState* qs) {
+    if (!qs || !qs->ownerSt) return;
+    if (qs->ownerSt->airDropServer.IsRunning()) {
+        auto adFresh = qs->ownerSt->airDropServer.DrainReceivedPhotosForQuickTray();
+        for (auto& p : adFresh) qs->ownerSt->cachedWifiPhotos.push_back(std::move(p));
+    }
+    if (qs->ownerSt->whiteboardInbox.IsRunning()) {
+        auto fresh = qs->ownerSt->whiteboardInbox.DrainReceivedPhotos();
+        for (auto& p : fresh) qs->ownerSt->cachedWifiPhotos.push_back(std::move(p));
+    }
+    if (qs->ownerSt->cachedWifiPhotos.size() > 10u) {
+        qs->ownerSt->cachedWifiPhotos.erase(
+            qs->ownerSt->cachedWifiPhotos.begin(),
+            qs->ownerSt->cachedWifiPhotos.begin() + static_cast<std::ptrdiff_t>(qs->ownerSt->cachedWifiPhotos.size() - 10u));
+    }
+    qs->items = DocStudio::WhiteboardGeometry::ScanRecentPhotosForQuickTray(
+        10u,
+        qs->ownerSt->cachedWifiPhotos.empty() ? nullptr : &qs->ownerSt->cachedWifiPhotos,
+        nullptr,
+        160);
+}
+
+LRESULT CALLBACK QuickPhotoTrayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* qs = reinterpret_cast<QuickPhotoTrayState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+    case WM_CREATE: {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        qs = reinterpret_cast<QuickPhotoTrayState*>(cs->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(qs));
+        if (qs && qs->ownerSt) {
+            UiGlass::ApplyGoldenGateWindowFrame(hwnd, qs->ownerSt->glassSettings.IsDark(),
+                qs->ownerSt->glassSettings.reduceTransparency || qs->ownerSt->glassSettings.IsHighContrast());
+        }
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        break;
+    case WM_LBUTTONDOWN: {
+        if (!qs || !qs->ownerSt) break;
+        const POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        for (const auto& h : qs->hits) {
+            if (!PtInRect(&h.rc, pt)) continue;
+            if (h.kind == 1) {
+                // Launch native Windows Camera app
+                ShellExecuteW(hwnd, L"open", L"ms-camera:", nullptr, nullptr, SW_SHOWNORMAL);
+                qs->infoBannerUtf8 = "C\xC3\xA1mara abierta. Toma la foto y pulsa Actualizar para verla primero en la lista.";
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (h.kind == 2) {
+                // Start local Wi-Fi Quick Inbox on LAN for iPhone photo push
+                std::string tok, err;
+                std::uint16_t boundPort = 0;
+                if (!qs->ownerSt->whiteboardInbox.IsRunning()) {
+                    qs->ownerSt->whiteboardInbox.Start(0, tok, boundPort, &err, true);
+                }
+                if (qs->ownerSt->whiteboardInbox.IsRunning()) {
+                    const std::string url = qs->ownerSt->whiteboardInbox.PairingQrPayloadUtf8();
+                    CanvasManip::CopyTextToClipboardWin32(hwnd, url);
+                    qs->infoBannerUtf8 = "Buz\xC3\xB3n Wi-Fi activo (copiado al portapapeles): " + url;
+                } else {
+                    qs->infoBannerUtf8 = "No se pudo iniciar buz\xC3\xB3n Wi-Fi: " + err;
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (h.kind == 3) {
+                RefreshQuickPhotoTrayItems(qs);
+                qs->infoBannerUtf8 = "Lista actualizada (" + std::to_string(qs->items.size()) + " fotos recientes).";
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (h.kind == 4) {
+                qs->cleanWhiteboard = !qs->cleanWhiteboard;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (h.kind == 5) {
+                qs->browseFileRequested = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (h.kind == 7) {
+                std::uint16_t adPort = 0;
+                std::string err;
+                if (!qs->ownerSt->airDropServer.IsRunning()) {
+                    // Loopback only: Windows lacks native 802.11 AWDL; never expose unauthenticated LAN port
+                    qs->ownerSt->airDropServer.Start(8770u, false, adPort, &err);
+                } else {
+                    adPort = qs->ownerSt->airDropServer.Port();
+                }
+                if (qs->ownerSt->airDropServer.IsRunning()) {
+                    qs->infoBannerUtf8 = "Experimental (solo loopback ::1:" + std::to_string(adPort) +
+                        "): Windows no tiene driver AWDL nativo para AirDrop directo desde iPhone; usa 'Seleccionar archivo' o la bandeja local.";
+                } else {
+                    qs->infoBannerUtf8 = "Receptor local no disponible: " + err;
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (h.kind == 6 && h.index >= 0 && static_cast<std::size_t>(h.index) < qs->items.size()) {
+                qs->selectedIndex = h.index;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+        }
+        return 0;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        if (qs && qs->ownerSt) {
+            StudioAppState* st = qs->ownerSt;
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const int w = (std::max)(1, static_cast<int>(rc.right - rc.left));
+            const int h = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
+            const UINT dpi = st->currentDpi;
+            auto S = [&](int px) { return DpiSc(px, dpi); };
+
+            HDC mem = CreateCompatibleDC(hdc);
+            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            Gdiplus::Graphics g(mem);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            SetBkMode(mem, TRANSPARENT);
+
+            const UiGlass::GlassPalette pal = UiGlass::GetPalette(st->glassSettings);
+            Gdiplus::SolidBrush bg(UiGlass::ToGdip(pal.sidebarBg));
+            g.FillRectangle(&bg, 0, 0, w, h);
+
+            qs->hits.clear();
+            const int pad = S(16);
+            int y = S(14);
+
+            // Top Action Row (Camera, AirDrop Windows, Wi-Fi iPhone, Refresh, Clean Whiteboard toggle, Browse)
+            struct TopBtn { const wchar_t* label; int kind; int width; bool accent; };
+            const bool adOn = st->airDropServer.IsRunning();
+            const TopBtn btns[6] = {
+                { L"Abrir C\u00E1mara", 1, 102, true },
+                { adOn ? L"AirDrop ::1 (Exp.)" : L"AirDrop (Exp.)", 7, 114, false },
+                { L"Wi-Fi (iPhone)", 2, 104, false },
+                { L"Actualizar", 3, 76, false },
+                { qs->cleanWhiteboard ? L"Pizarra: S\u00ED" : L"Pizarra: No", 4, 86, qs->cleanWhiteboard },
+                { L"Explorar...", 5, 76, false }
+            };
+            int bx = pad;
+            const int bh = S(30);
+            SelectObject(mem, st->hUiSmallFont ? st->hUiSmallFont : st->hUiFont);
+            for (const auto& tb : btns) {
+                const int bw = S(tb.width);
+                RECT br{ bx, y, bx + bw, y + bh };
+                qs->hits.push_back({ br, tb.kind, -1 });
+                Gdiplus::GraphicsPath p;
+                UiGlass::AddRoundPath(p, static_cast<float>(br.left), static_cast<float>(br.top),
+                    static_cast<float>(bw), static_cast<float>(bh), static_cast<float>(S(7)));
+                Gdiplus::SolidBrush fbr(UiGlass::ToGdip(tb.accent ? pal.accentBlue : pal.contentCard));
+                g.FillPath(&fbr, &p);
+                Gdiplus::Pen pn(UiGlass::ToGdip(tb.accent ? pal.accentBlue : pal.borderSubtle), 1.0f);
+                g.DrawPath(&pn, &p);
+                SetTextColor(mem, tb.accent ? RGB(255, 255, 255) : pal.labelPrimary.ToColorRef());
+                DrawTextW(mem, tb.label, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                bx += bw + S(8);
+            }
+            y += bh + S(10);
+
+            // Info banner line
+            SetTextColor(mem, pal.labelSecondary.ToColorRef());
+            RECT infoRc{ pad, y, w - pad, y + S(20) };
+            const std::wstring infoW = Utf8ToWide(qs->infoBannerUtf8);
+            DrawTextW(mem, infoW.c_str(), -1, &infoRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            y += S(26);
+
+            // 2x5 Recent Photo Thumbnail Grid (up to 10 newest photos)
+            const int cols = 5;
+            const int rows = 2;
+            const int gap = S(10);
+            const int cardW = (std::max)(S(90), (w - pad * 2 - gap * (cols - 1)) / cols);
+            const int cardH = (std::max)(S(110), (h - y - pad - gap * (rows - 1)) / rows);
+
+            if (qs->items.empty()) {
+                RECT emptyRc{ pad, y + S(32), w - pad, y + S(96) };
+                SelectObject(mem, st->hUiFont);
+                SetTextColor(mem, pal.labelSecondary.ToColorRef());
+                DrawTextW(mem, L"No se encontraron fotos recientes en C\u00E1mara, Capturas, Im\u00E1genes ni Descargas.\nUsa Abrir C\u00E1mara, Recibir Wi-Fi (iPhone) o Explorar.", -1, &emptyRc, DT_CENTER | DT_WORDBREAK);
+            } else {
+                for (std::size_t i = 0; i < qs->items.size() && i < 10u; ++i) {
+                    const int r = static_cast<int>(i / static_cast<std::size_t>(cols));
+                    const int c = static_cast<int>(i % static_cast<std::size_t>(cols));
+                    const int cx = pad + c * (cardW + gap);
+                    const int cy = y + r * (cardH + gap);
+                    RECT cr{ cx, cy, cx + cardW, cy + cardH };
+                    qs->hits.push_back({ cr, 6, static_cast<int>(i) });
+
+                    Gdiplus::GraphicsPath cp;
+                    UiGlass::AddRoundPath(cp, static_cast<float>(cr.left), static_cast<float>(cr.top),
+                        static_cast<float>(cardW), static_cast<float>(cardH), static_cast<float>(S(8)));
+                    Gdiplus::SolidBrush cbr(UiGlass::ToGdip(pal.contentCard));
+                    g.FillPath(&cbr, &cp);
+                    Gdiplus::Pen cpn(UiGlass::ToGdip(pal.borderSubtle), 1.0f);
+                    g.DrawPath(&cpn, &cp);
+
+                    const auto& item = qs->items[i];
+                    const int imgPad = S(6);
+                    const int thumbAreaW = cardW - imgPad * 2;
+                    const int thumbAreaH = cardH - S(34);
+                    if (item.thumbnailBgra.Valid() && thumbAreaW > 8 && thumbAreaH > 8) {
+                        const double sx = static_cast<double>(thumbAreaW) / static_cast<double>(item.thumbnailBgra.width);
+                        const double sy = static_cast<double>(thumbAreaH) / static_cast<double>(item.thumbnailBgra.height);
+                        const double sc = (std::min)(sx, sy);
+                        const int dw = (std::max)(1, static_cast<int>(std::lround(item.thumbnailBgra.width * sc)));
+                        const int dh = (std::max)(1, static_cast<int>(std::lround(item.thumbnailBgra.height * sc)));
+                        const int dx = cx + imgPad + (thumbAreaW - dw) / 2;
+                        const int dy = cy + imgPad + (thumbAreaH - dh) / 2;
+
+                        BITMAPINFO bmi{};
+                        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        bmi.bmiHeader.biWidth = item.thumbnailBgra.width;
+                        bmi.bmiHeader.biHeight = -item.thumbnailBgra.height;
+                        bmi.bmiHeader.biPlanes = 1;
+                        bmi.bmiHeader.biBitCount = 32;
+                        bmi.bmiHeader.biCompression = BI_RGB;
+                        SetStretchBltMode(mem, HALFTONE);
+                        StretchDIBits(mem, dx, dy, dw, dh,
+                            0, 0, item.thumbnailBgra.width, item.thumbnailBgra.height,
+                            item.thumbnailBgra.pixels.data(), &bmi, DIB_RGB_COLORS, SRCCOPY);
+                    }
+
+                    SelectObject(mem, st->hUiSmallFont ? st->hUiSmallFont : st->hUiFont);
+                    SetTextColor(mem, pal.labelPrimary.ToColorRef());
+                    RECT nameRc{ cx + S(6), cy + cardH - S(26), cx + cardW - S(6), cy + cardH - S(12) };
+                    const std::wstring fnW = Utf8ToWide(item.filenameUtf8);
+                    DrawTextW(mem, fnW.c_str(), -1, &nameRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                    SetTextColor(mem, pal.labelTertiary.ToColorRef());
+                    RECT srcRc{ cx + S(6), cy + cardH - S(14), cx + cardW - S(6), cy + cardH - S(2) };
+                    const std::wstring srcW = Utf8ToWide(item.sourceLabelUtf8);
+                    DrawTextW(mem, srcW.c_str(), -1, &srcRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+            }
+
+            BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+        }
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void RunQuickPhotoTrayDialog(StudioAppState* st, const wchar_t* captureOutPathW) {
+    if (!st || !st->hwndMain) return;
+    QuickPhotoTrayState qs{};
+    qs.ownerSt = st;
+    RefreshQuickPhotoTrayItems(&qs);
+
+    RECT ownerRc{};
+    GetWindowRect(st->hwndMain, &ownerRc);
+    const UINT dpi = st->currentDpi;
+    const int w = DpiSc(760, dpi);
+    const int h = DpiSc(440, dpi);
+    const int x = (ownerRc.left + ownerRc.right - w) / 2;
+    const int y = (ownerRc.top + ownerRc.bottom - h) / 2;
+
+    const bool captureOnly = (captureOutPathW != nullptr && captureOutPathW[0] != L'\0');
+    if (!captureOnly) EnableWindow(st->hwndMain, FALSE);
+    HWND dlg = CreateWindowExW(
+        WS_EX_DLGMODALFRAME,
+        kQuickPhotoClassName,
+        L"C\u00E1mara y fotos recientes \u2014 CuadernU",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        x, y, w, h,
+        st->hwndMain, nullptr, GetModuleHandleW(nullptr), &qs);
+
+    if (captureOnly) {
+        if (dlg && IsWindow(dlg)) {
+            RedrawWindow(dlg, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+            CaptureWindowToPng(dlg, captureOutPathW);
+            DestroyWindow(dlg);
+        }
+        return;
+    }
+
+    MSG msg{};
+    while (IsWindow(dlg) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    EnableWindow(st->hwndMain, TRUE);
+    SetForegroundWindow(st->hwndMain);
+
+    if (qs.browseFileRequested) {
+        ExecuteToolbarCommand(st, CMD_INSERT_IMAGE);
+        return;
+    }
+    if (qs.selectedIndex >= 0 && static_cast<std::size_t>(qs.selectedIndex) < qs.items.size()) {
+        double px = 64.0, py = 72.0;
+        NextCardPlacement(st, px, py);
+        const std::uint64_t oid = DocStudio::WhiteboardGeometry::InsertQuickPhotoToDocument(
+            st->doc, st->cmdStack, CurrentTarget(st),
+            qs.items[static_cast<std::size_t>(qs.selectedIndex)],
+            qs.cleanWhiteboard, { px, py });
+        if (oid != 0) {
+            st->selectedObjectId = oid;
+            st->selectedIsCanvas = CurrentTarget(st).isCanvas;
+            st->selectedPageIndex = CurrentTarget(st).pageIndex;
+            st->statusBannerUtf8 = "Foto insertada: " + qs.items[static_cast<std::size_t>(qs.selectedIndex)].filenameUtf8;
+            AppendWalMutation(st, "insert_quick_photo");
+            UpdateWindowTitle(st);
+            InvalidateViews(st);
+        }
     }
 }
 

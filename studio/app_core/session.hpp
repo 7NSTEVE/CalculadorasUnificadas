@@ -22,8 +22,10 @@
 #include "../core/structured_database.hpp"
 #include "../core/studio_profile_store.hpp"
 #include "../core/study_assistant_tools.hpp"
+#include "../core/matrix_full_parity_engine.hpp"
 #include "../core/whiteboard_and_geometry.hpp"
 #include "../integrations/academic_ingestion/ingestion_center.hpp"
+#include "../math/handwritten_math_engine.hpp"
 #include "../media/youtube_native_engine.hpp"
 #include "../pdf/flexcil_study_overlay.hpp"
 
@@ -215,6 +217,14 @@ struct SesionDocumento {
 
     // Subsistema Fase 4 (4.1-bis): panel rapido de las 4 calculadoras Casio
     DocStudio::CalcBridge::CalcQuickPanelController calcQuickPanel;
+
+    // Subsistemas de paridad completa de matriz (matematica manuscrita, portadas, ortografia, IA, interop, equipo)
+    DocStudio::ParityEngine::NotebookCoverSpec activeCover{};
+    std::string noteLanguageCode = "es-CR";
+    bool horizontalScrollMode = false;
+    DocStudio::ParityEngine::CustomAgentSkillsEngine aiSkills;
+    DocStudio::ParityEngine::SandboxedPluginRegistry pluginRegistry;
+    DocStudio::ParityEngine::CollabWorkspaceManager collabWorkspace;
 
     // Hook opcional para que la GUI (Win32 o futuro Vitral) reaccione a cambios
     std::function<void(const std::string& reason)> onStateChanged;

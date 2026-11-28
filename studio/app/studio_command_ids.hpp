@@ -368,7 +368,20 @@ enum CmdId : std::uint16_t {
     CMD_TOGGLE_EXPERIMENTAL = 2650,    // Mostrar funciones experimentales (apagado por defecto)
 
     // Matrícula TEC Autónoma (C23/C++23 + Fallback Playwright + MCP)
-    CMD_ACADEMIC_MATRICULA_TEC = 2651
+    CMD_ACADEMIC_MATRICULA_TEC = 2651,
+
+    // Panel rápido 4 Calculadoras Casio (Fase 4.1-bis)
+    CMD_TOGGLE_CALC_PANEL = 2652,
+    CMD_CALC_SELECT_570LAX = 2653,
+    CMD_CALC_SELECT_570VN = 2654,
+    CMD_CALC_SELECT_CG50 = 2655,
+    CMD_CALC_SELECT_991CW = 2656,
+    CMD_CALC_PASTE_2D = 2657,
+    CMD_CALC_EMBED_CARD = 2658,
+
+    // Acceso directo de Cámara y bandeja de 7-10 fotos recientes
+    CMD_QUICK_PHOTO_TRAY = 2659,
+    CMD_QUICK_CAMERA_LAUNCH = 2660
 };
 
 } // namespace DocStudio::CmdIds

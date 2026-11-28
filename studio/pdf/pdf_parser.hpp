@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace DocStudio {
@@ -111,6 +112,7 @@ public:
     const std::vector<PdfPageInfo>& Pages() const noexcept { return pages_; }
 
     const PdfValue* Resolve(const PdfValue* v) const;
+    const PdfValue* LookupObjectPtr(std::uint32_t objNum) const;
     PdfValue LookupObject(std::uint32_t objNum) const;
     bool DecompressStream(const PdfStreamData& st, std::vector<std::uint8_t>& outBytes, std::string* outErr = nullptr) const;
     std::vector<std::uint8_t> GetPageContentBytes(std::size_t pageIndex0) const;
@@ -170,7 +172,7 @@ private:
     bool DecryptBufferForObject(std::uint32_t objNum, std::uint16_t gen, bool aes, const std::vector<std::uint8_t>& in, std::vector<std::uint8_t>& out) const;
     void DecryptValueTree(PdfValue& v, std::uint32_t objNum, std::uint16_t gen, bool insideTopStream = false) const;
     bool LoadObjStm(std::uint32_t objStmNum) const;
-    void CollectPages(const PdfRef& nodeRef, const DocRect& inheritedMedia, const DocRect& inheritedCrop, bool hasInheritedCrop, int inheritedRot, const PdfDict* inheritedRes, std::vector<std::uint32_t>& visited, int depth);
+    void CollectPages(const PdfRef& nodeRef, const DocRect& inheritedMedia, const DocRect& inheritedCrop, bool hasInheritedCrop, int inheritedRot, const PdfDict* inheritedRes, std::unordered_set<std::uint32_t>& visited, int depth);
     // Interprets the page content (fonts, widths, text and graphics matrices, Form XObjects) and
     // returns the page text; fills pages_[pageIndex0].textBoxes with one exact box per word.
     std::string ExtractPageText(const PdfValue& pageDictVal, const PdfDict* inheritedRes, std::size_t pageIndex0) const;

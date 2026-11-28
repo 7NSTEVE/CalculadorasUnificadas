@@ -206,6 +206,32 @@ int main() {
         });
         Check(repStop.stoppedByUser && repStop.stepsExecuted == 0u && repStop.stopLatencyMs < 200.0,
               "Instant RequestStop halted agent in " + std::to_string(repStop.stopLatencyMs) + " ms (< 200 ms)");
+
+        // 4. Live Vault LLM planner fail-closed & strict JSON step parsing (positive + negative)
+        AiProviderVault emptyVault;
+        std::string cfgErr;
+        auto unconfiguredPlanner = CreateVaultLlmPlanner(emptyVault, &cfgErr);
+        Check(!unconfiguredPlanner && !cfgErr.empty(),
+              "CreateVaultLlmPlanner fails closed honestly when no API key/provider is configured");
+
+        AgentPlannedStep parsedStep{};
+        std::string parseErr;
+        const std::string fencedReply =
+            "```json\n"
+            "{\"thought\":\"Escribir ecuacion\",\"operation\":\"comando.ejecutar\","
+            "\"id\":\"objeto.agregar_texto\",\"params\":{\"texto\":\"F = m*a\"},\"final\":true}\n"
+            "```";
+        Check(ParseVaultLlmStepJson(fencedReply, parsedStep, &parseErr) &&
+              parsedStep.operationUtf8 == "comando.ejecutar" &&
+              parsedStep.commandOrKeyIdUtf8 == "objeto.agregar_texto" &&
+              parsedStep.isFinal,
+              "ParseVaultLlmStepJson parses fenced valid JSON plan step: " + parseErr);
+
+        AgentPlannedStep badStep{};
+        Check(!ParseVaultLlmStepJson("Lo siento, no puedo ayudarte en texto plano.", badStep, &parseErr),
+              "ParseVaultLlmStepJson rejects non-JSON plain text cleanly");
+        Check(!ParseVaultLlmStepJson(R"({"thought":"sin id","operation":"comando.ejecutar"})", badStep, &parseErr),
+              "ParseVaultLlmStepJson rejects missing command id cleanly");
     }
 
     if (g_failures == 0) {

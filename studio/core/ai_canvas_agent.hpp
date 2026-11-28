@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../app_core/agent_parity_bridge.hpp"
+#include "ai_provider_vault.hpp"
 #include "doc_types.hpp"
 #include "document_model.hpp"
 
@@ -193,5 +194,17 @@ private:
 
     bool IsCommandAllowedByAgentScope(const std::string& cmdId, std::string& outReason) const;
 };
+
+// Strictly parses an LLM JSON tool-plan step (rejects malformed output without touching the page).
+bool ParseVaultLlmStepJson(
+    const std::string& rawReplyUtf8,
+    AgentPlannedStep& outStep,
+    std::string* outErr = nullptr);
+
+// Creates a live WinHTTP LLM planner backed by the user's configured AiProviderVault (Gemini/OpenAI/Anthropic/Ollama).
+// Fails closed (returns nullptr + honest error) when no cloud key or local model is configured.
+AgentPlannerCallback CreateVaultLlmPlanner(
+    const AiProviderVault& vault,
+    std::string* outConfigErr = nullptr);
 
 } // namespace DocStudio::AiCanvas

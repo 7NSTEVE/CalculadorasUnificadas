@@ -58,6 +58,8 @@ set(DOC_CORE_SOURCES
     core/cudoc_v2/cudoc_v2.cpp
     core/global_fts_index.cpp
     core/whiteboard_and_geometry.cpp
+    core/airdrop_windows_receiver.cpp
+    core/matrix_full_parity_engine.cpp
     core/crdt_sync_engine.cpp
     core/phase3_parity_extensions.cpp
     core/ink_engine.cpp
@@ -72,6 +74,7 @@ set(DOC_CORE_SOURCES
     core/accessibility_engine.cpp
     core/study_assistant_tools.cpp
     math/engineering_cas.cpp
+    math/handwritten_math_engine.cpp
     math/reactive_math_chemistry.cpp
     math/stem_superpowers.cpp
     math/tex_svg_engine.cpp
@@ -243,10 +246,19 @@ target_link_libraries(CuadernuVitralUi PUBLIC
     uiautomationcore
 )
 
+# Real 4-Casio hardware emulator cores (single source of truth in ../core: fx-570LA X, fx-570VN+, fx-CG50, fx-991CW)
+set(CUADERNU_BUILD_STUDIO_FFI OFF CACHE BOOL "" FORCE)
+set(BUILD_CORE_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_CG50_BATTERY OFF CACHE BOOL "" FORCE)
+if(NOT TARGET casio_nx)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core" "${CMAKE_CURRENT_BINARY_DIR}/casio_core_build")
+endif()
+
 set(CUADERNU_APP_SOURCES
     app/main_studio.cpp
     app/studio_win32_ui_builder.cpp
     app/studio_chrome_wnd.cpp
+    app/studio_casio_real_panel.cpp
     app/studio_win32_cmd_bridge.cpp
     app/studio_viewport_wnd.cpp
     app/studio_mcp_gui_dispatch.cpp
@@ -259,7 +271,10 @@ if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../assets/cuadernu/cuadernu.rc"
 endif()
 
 add_executable(CuadernU WIN32 ${CUADERNU_APP_SOURCES})
-target_compile_definitions(CuadernU PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+target_compile_definitions(CuadernU PRIVATE
+    _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1
+    CASIO_MONOREPO_ROOT=L"${CMAKE_CURRENT_SOURCE_DIR}/.."
+)
 if(MSVC)
     target_compile_options(CuadernU PRIVATE /W4 /utf-8 /EHsc)
 endif()
@@ -273,6 +288,9 @@ target_link_libraries(CuadernU PRIVATE
     academic_horarios_tec
     academic_matricula_tec
     academic_tec_mail_triage
+    casio_nx
+    casio_cw2
+    casio_cg50
     comctl32
     gdiplus
     dwmapi
@@ -534,20 +552,9 @@ endif()
 target_link_libraries(UiResponsivenessAndJobsTest PRIVATE CuadernuAppCore DocumentCore tinta_nucleo)
 add_test(NAME UiResponsivenessAndJobsTest COMMAND UiResponsivenessAndJobsTest)
 
-# Fase 2: .cudoc v2 incremental, unificacion tinta_core, Vitral GPU DirectComposition, PDFium y SQLite FTS5
-set(_CUADERNU_PDFIUM_DLL "D:/DevTools/Python311/Lib/site-packages/pypdfium2_raw/pdfium.dll")
-if(EXISTS "${_CUADERNU_PDFIUM_DLL}")
-    add_custom_command(TARGET CuadernU POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${_CUADERNU_PDFIUM_DLL}"
-            "$<TARGET_FILE_DIR:CuadernU>/pdfium.dll"
-    )
-    add_custom_command(TARGET CuadernuBench POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${_CUADERNU_PDFIUM_DLL}"
-            "$<TARGET_FILE_DIR:CuadernuBench>/pdfium.dll"
-    )
-endif()
+# Fase 2: .cudoc v2 incremental, unificacion tinta_core, Vitral GPU DirectComposition y SQLite FTS5
+# Regla 9 (AGENTS.md): prohibido copiar pdfium.dll desde rutas sueltas de la maquina (p. ej. pypdfium2_raw).
+# CuadernU usa Windows.Data.Pdf + lector nativo propio de texto PDF por defecto.
 
 add_executable(CudocV2StorageTest tests/cudoc_v2_storage_test.cpp)
 target_compile_definitions(CudocV2StorageTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -706,6 +713,22 @@ if(MSVC)
 endif()
 target_link_libraries(MatrixDeepClosureTest PRIVATE DocumentCore tinta_nucleo)
 add_test(NAME MatrixDeepClosureTest COMMAND MatrixDeepClosureTest)
+
+add_executable(AirDropWindowsProtocolTest tests/airdrop_windows_protocol_test.cpp)
+target_compile_definitions(AirDropWindowsProtocolTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(AirDropWindowsProtocolTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(AirDropWindowsProtocolTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME AirDropWindowsProtocolTest COMMAND AirDropWindowsProtocolTest)
+
+add_executable(MatrixFullParityEngineTest tests/matrix_full_parity_engine_test.cpp)
+target_compile_definitions(MatrixFullParityEngineTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(MatrixFullParityEngineTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(MatrixFullParityEngineTest PRIVATE DocumentCore tinta_nucleo)
+add_test(NAME MatrixFullParityEngineTest COMMAND MatrixFullParityEngineTest)
 
 
 

@@ -7,6 +7,7 @@
 #include "../app/studio_command_ids.hpp"
 #include "../app/studio_funciones_experimentales.hpp"
 #include "../circuit/mna_solver.hpp"
+#include "../core/airdrop_windows_receiver.hpp"
 #include "../core/cudoc_crypto.hpp"
 #include "../core/cudoc_storage.hpp"
 #include "../core/image_processing.hpp"
@@ -523,11 +524,17 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
 
         if (desc.id == "conector.sincronizar") {
+            const std::string titulo = args.value("titulo", "");
+            const std::string cuerpo = args.value("cuerpo", "");
+            const std::string fecha = args.value("fecha", "");
+            if (titulo.empty() || cuerpo.empty()) {
+                return MakeErr(desc, "Faltan 'titulo' y 'cuerpo' reales para sincronizar en la bandeja academica.");
+            }
             AcademicIngestion::RawIncomingItem raw{};
             raw.source = static_cast<AcademicIngestion::IngestionSource>(args.value("fuente", 0));
-            raw.titleOrSubjectUtf8 = args.value("titulo", "FI2103 Material sincronizado");
-            raw.bodyTextUtf8 = args.value("cuerpo", "Aviso academico");
-            raw.receivedIsoDateUtf8 = args.value("fecha", "2026-11-28");
+            raw.titleOrSubjectUtf8 = titulo;
+            raw.bodyTextUtf8 = cuerpo;
+            raw.receivedIsoDateUtf8 = fecha;
             const auto org = s.ingestionCenter.IngestItem(raw, raw.receivedIsoDateUtf8);
             return MakeOk(desc, "Fuente sincronizada en bandeja academica", {
                 { "item_id", org.itemIdUtf8 }, { "curso", org.detectedCourseCodeUtf8 },
@@ -543,13 +550,18 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
 
         if (desc.id == "evento.crear") {
+            const std::string titulo = args.value("titulo", "");
+            const std::string fecha = args.value("fecha", "");
+            if (titulo.empty() || fecha.empty()) {
+                return MakeErr(desc, "Faltan 'titulo' y 'fecha' (YYYY-MM-DD) para registrar un evento academico.");
+            }
             AcademicIngestion::ImportantAcademicEvent ev{};
-            ev.titleUtf8 = args.value("titulo", "Examen parcial");
-            ev.courseCodeUtf8 = args.value("curso", "FI2103");
-            ev.categoryUtf8 = args.value("categoria", "Examen");
-            ev.dueDateIsoUtf8 = args.value("fecha", "2026-12-05");
-            ev.dueTimeHhMmUtf8 = args.value("hora", "08:00");
-            ev.gradeWeightPct = args.value("peso_pct", 20.0);
+            ev.titleUtf8 = titulo;
+            ev.courseCodeUtf8 = args.value("curso", "");
+            ev.categoryUtf8 = args.value("categoria", "");
+            ev.dueDateIsoUtf8 = fecha;
+            ev.dueTimeHhMmUtf8 = args.value("hora", "");
+            ev.gradeWeightPct = args.value("peso_pct", 0.0);
             ev.sourceExcerptUtf8 = args.value("cita", ev.titleUtf8);
             const std::string eid = s.ingestionCenter.AddManualEvent(std::move(ev));
             return MakeOk(desc, "Evento academico registrado", { { "event_id", eid }, { "total_eventos", s.ingestionCenter.Events().size() } });
@@ -564,48 +576,93 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
 
         if (desc.id == "regla.agregar") {
+            const std::string curso = args.value("curso", "");
+            const std::string palabra = args.value("palabra", "");
+            const std::string cuaderno = args.value("cuaderno", "");
+            if (cuaderno.empty() || (curso.empty() && palabra.empty())) {
+                return MakeErr(desc, "Faltan 'cuaderno' y al menos 'curso' o 'palabra' para crear la regla de enrutamiento.");
+            }
             AcademicIngestion::RoutingRule r{};
             r.ruleIdUtf8 = args.value("id", "regla_" + std::to_string(s.ingestionCenter.RoutingRules().size() + 1u));
-            r.courseCodeFilterUtf8 = args.value("curso", "FI2103");
+            r.courseCodeFilterUtf8 = curso;
             r.extensionFilterUtf8 = args.value("extension", "*");
-            r.keywordFilterUtf8 = args.value("palabra", "");
-            r.targetNotebookUtf8 = args.value("cuaderno", "Fisica General III");
-            r.targetSectionUtf8 = args.value("seccion", "Material");
-            r.applyTagUtf8 = args.value("etiqueta", "#curso");
+            r.keywordFilterUtf8 = palabra;
+            r.targetNotebookUtf8 = cuaderno;
+            r.targetSectionUtf8 = args.value("seccion", "");
+            r.applyTagUtf8 = args.value("etiqueta", "");
             s.ingestionCenter.AddRoutingRule(std::move(r));
             return MakeOk(desc, "Regla automatica registrada", { { "total_reglas", s.ingestionCenter.RoutingRules().size() } });
         }
 
         if (desc.id == "youtube.abrir") {
-            const std::string url = args.value("url", "https://youtu.be/dQw4w9WgXcQ?t=15");
-            const auto parsed = YoutubeNative::ParseYoutubeUrl(url);
-            if (!parsed.valid) {
-                return MakeErr(desc, "URL de YouTube no valida", { { "url", url }, { "webview", false } });
+            const std::string url = args.value("url", "");
+            const std::string localMedia = args.value("archivo_local", "");
+            if (url.empty() && localMedia.empty()) {
+                return MakeErr(desc, "Falta 'url' de YouTube o 'archivo_local' de video para abrir.", { { "webview", false } });
             }
-            YoutubeNative::YoutubeVideoMetadata meta{};
-            meta.status = YoutubeNative::YoutubeResolveStatus::Ok;
-            meta.videoId = parsed.videoId;
-            meta.titleUtf8 = args.value("titulo", "Video YouTube (" + parsed.videoId + ")");
-            meta.durationMs = args.value("duracion_ms", std::uint64_t{ 600000 });
-            if (args.contains("streams") && args["streams"].is_array()) {
-                for (const auto& stj : args["streams"]) {
-                    YoutubeNative::YoutubeStreamVariant sv{};
-                    sv.formatId = stj.value("format_id", "18");
-                    sv.heightPx = stj.value("height", 720);
-                    sv.fps = stj.value("fps", 30);
-                    sv.codecUtf8 = stj.value("codec", "avc1");
-                    sv.bitrateKbps = stj.value("bitrate", 1200);
-                    sv.audioOnly = stj.value("audio_only", false);
-                    sv.hasDrm = stj.value("drm", false);
-                    sv.streamUrlUtf8 = stj.value("url", "");
-                    meta.streams.push_back(std::move(sv));
+            std::string videoId;
+            std::uint64_t startMs = 0;
+            bool metaLoaded = false;
+            if (!url.empty()) {
+                const auto parsed = YoutubeNative::ParseYoutubeUrl(url);
+                if (!parsed.valid) {
+                    return MakeErr(desc, "URL de YouTube no valida", { { "url", url }, { "webview", false } });
+                }
+                videoId = parsed.videoId;
+                startMs = parsed.startTimeSec * 1000ULL;
+                YoutubeNative::YoutubeVideoMetadata meta{};
+                meta.status = YoutubeNative::YoutubeResolveStatus::Ok;
+                meta.videoId = parsed.videoId;
+                meta.titleUtf8 = args.value("titulo", "Video YouTube (" + parsed.videoId + ")");
+                meta.durationMs = args.value("duracion_ms", std::uint64_t{ 0 });
+                meta.fallbackSystemBrowserUrl = parsed.canonicalWatchUrl;
+                if (args.contains("streams") && args["streams"].is_array()) {
+                    for (const auto& stj : args["streams"]) {
+                        YoutubeNative::YoutubeStreamVariant sv{};
+                        sv.formatId = stj.value("format_id", "");
+                        sv.heightPx = stj.value("height", 0);
+                        sv.fps = stj.value("fps", 30);
+                        sv.codecUtf8 = stj.value("codec", "");
+                        sv.bitrateKbps = stj.value("bitrate", 0);
+                        sv.audioOnly = stj.value("audio_only", false);
+                        sv.hasDrm = stj.value("drm", false);
+                        sv.streamUrlUtf8 = stj.value("url", "");
+                        meta.streams.push_back(std::move(sv));
+                    }
+                }
+                if (!meta.streams.empty()) {
+                    const auto st = s.youtubeSession.OpenFromMetadata(std::move(meta), startMs);
+                    metaLoaded = (st == YoutubeNative::YoutubeResolveStatus::Ok);
+                } else if (localMedia.empty()) {
+                    YoutubeNative::YoutubeVideoMetadata liveMeta{};
+                    const auto st = YoutubeNative::ResolveLiveViaYtDlp(url, liveMeta);
+                    if (st != YoutubeNative::YoutubeResolveStatus::Ok) {
+                        return MakeErr(desc, liveMeta.diagnosticUtf8.empty() ? "No se pudo resolver flujo directo; usa el navegador del sistema." : liveMeta.diagnosticUtf8, {
+                            { "video_id", parsed.videoId }, { "fallback_url", parsed.canonicalWatchUrl }, { "webview", false }
+                        });
+                    }
+                    metaLoaded = (s.youtubeSession.OpenFromMetadata(std::move(liveMeta), startMs) == YoutubeNative::YoutubeResolveStatus::Ok);
                 }
             }
-            const auto st = s.youtubeSession.OpenFromMetadata(std::move(meta), parsed.startTimeSec * 1000ULL);
-            return MakeOk(desc, "Sesion nativa de YouTube inicializada", {
-                { "ok", st == YoutubeNative::YoutubeResolveStatus::Ok },
-                { "video_id", parsed.videoId },
+            bool mfDecoded = false;
+            if (!localMedia.empty()) {
+                std::string mfErr;
+                mfDecoded = s.youtubeSession.OpenMediaFoundationSource(Utf8ToWide(localMedia), &mfErr);
+                if (!mfDecoded) {
+                    return MakeErr(desc, mfErr.empty() ? "No se pudo decodificar el archivo multimedia con Media Foundation." : mfErr, { { "webview", false } });
+                }
+                if (!videoId.empty() && s.youtubeSession.Metadata().videoId == "media_local") {
+                    // Keep parsed videoId linkage when provided alongside a local stream file
+                }
+            }
+            if (!metaLoaded && !mfDecoded) {
+                return MakeErr(desc, "No se cargo ningun flujo reproducible.", { { "video_id", videoId }, { "webview", false } });
+            }
+            return MakeOk(desc, mfDecoded ? "Video nativo decodificado con Media Foundation" : "Sesion nativa de YouTube inicializada", {
+                { "ok", true },
+                { "video_id", s.youtubeSession.Metadata().videoId },
                 { "webview", false },
+                { "fotograma_real", s.youtubeSession.HasRealDecodedFrame() },
                 { "streams_cargados", s.youtubeSession.Metadata().streams.size() }
             });
         }
@@ -650,12 +707,20 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
 
         if (desc.id == "youtube.capturar_fotograma") {
-            RasterImageBgra32 frame{};
-            frame.width = 16; frame.height = 9;
-            frame.pixels.assign(16u * 9u * 4u, 180u);
-            const std::uint64_t oid = s.youtubeSession.CaptureFrameToDocument(s.doc, tgt, frame, { 72.0, 90.0, 320.0, 180.0 });
+            if (!s.youtubeSession.HasRealDecodedFrame()) {
+                return MakeErr(desc, "No hay ningun fotograma real decodificado en el reproductor nativo para capturar.");
+            }
+            const std::uint64_t oid = s.youtubeSession.CaptureFrameToDocument(
+                s.doc, tgt, s.youtubeSession.CurrentFrameBgra(), { 72.0, 90.0, 320.0, 180.0 });
+            if (oid == 0) {
+                return MakeErr(desc, "No se pudo insertar el fotograma decodificado en el documento.");
+            }
             s.MarcarEdicion();
-            return MakeOk(desc, "Fotograma de YouTube capturado al lienzo", { { "object_id", oid } });
+            return MakeOk(desc, "Fotograma real de video capturado al lienzo", {
+                { "object_id", oid },
+                { "ancho_px", s.youtubeSession.CurrentFrameBgra().width },
+                { "alto_px", s.youtubeSession.CurrentFrameBgra().height }
+            });
         }
 
         if (desc.id == "youtube.buscar_transcripcion") {
@@ -664,7 +729,10 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
 
         if (desc.id == "ia.crear_en_pagina") {
-            const std::string texto = args.value("texto", "Contenido creado por IA (capa de sugerencia)");
+            const std::string texto = args.value("texto", "");
+            if (texto.empty()) {
+                return MakeErr(desc, "Falta 'texto' para insertar contenido en la pagina.");
+            }
             AnnotationObject tb{};
             tb.kind = ObjectKind::TextBox;
             tb.layerId = s.doc.ActiveLayerId();
@@ -681,21 +749,87 @@ ResultadoComando ExecuteHeadlessByDescriptor(
 
         if (desc.id == "ia.agente_ejecutar") {
             s.agentStopRequested = false;
-            AiCanvas::AiCanvasCreator creator;
-            const std::string tool = args.contains("expresion") ? "insertar_ecuacion" : "escribir_texto";
-            json toolArgs = json::object();
-            if (tool == "insertar_ecuacion") {
-                toolArgs["expresion"] = args.value("expresion", "");
-            } else {
-                toolArgs["texto"] = args.value("objetivo", "Paso ejecutado por agente autonomo");
+            const std::string expr = args.value("expresion", "");
+            const std::string objetivo = args.value("objetivo", "");
+            if (expr.empty() && objetivo.empty()) {
+                return MakeErr(desc, "Falta 'objetivo' (con proveedor de IA configurado) o 'expresion' matematica a verificar.");
             }
-            toolArgs["x"] = args.value("x", 84.0);
-            toolArgs["y"] = args.value("y", 210.0);
-            toolArgs["w"] = args.value("w", 320.0);
-            toolArgs["h"] = args.value("h", 72.0);
-            const auto staged = creator.StageToolCall(s.doc, tgt.isCanvas ? 0u : tgt.pageIndex, tool, toolArgs);
-            if (!staged.accepted) {
-                return MakeErr(desc, staged.errorOrWarningUtf8, { { "bloqueado_cas", staged.casBlocked } });
+            AiCanvas::AiCanvasCreator creator;
+            if (!expr.empty()) {
+                json toolArgs = {
+                    { "expresion", expr },
+                    { "x", args.value("x", 84.0) },
+                    { "y", args.value("y", 210.0) },
+                    { "w", args.value("w", 320.0) },
+                    { "h", args.value("h", 72.0) }
+                };
+                if (args.contains("resultado_ia")) toolArgs["resultado_ia"] = args["resultado_ia"];
+                const auto staged = creator.StageToolCall(s.doc, tgt.isCanvas ? 0u : tgt.pageIndex, "insertar_ecuacion", toolArgs);
+                if (!staged.accepted) {
+                    return MakeErr(desc, staged.errorOrWarningUtf8, { { "bloqueado_cas", staged.casBlocked } });
+                }
+                std::string err;
+                if (!creator.AcceptAllAtomic(s.doc, s.cmdStack, tgt, &err)) {
+                    return MakeErr(desc, err);
+                }
+                const auto& ids = creator.LastCommittedObjectIds();
+                for (const auto oid : ids) s.lastAgentCreatedObjectIds.push_back(oid);
+                s.MarcarEdicion();
+                return MakeOk(desc, "Ecuacion verificada por CAS e insertada atomicamente", {
+                    { "object_id", ids.empty() ? std::uint64_t{ 0 } : ids.front() },
+                    { "herramienta", "insertar_ecuacion" },
+                    { "pasos", ids.size() }
+                });
+            }
+
+            // Live LLM planner via AiProviderVault (WinHTTP): fails closed honestly when unconfigured!
+            std::string cfgErr;
+            auto planner = AiCanvas::CreateVaultLlmPlanner(s.aiVault, &cfgErr);
+            if (!planner) {
+                return MakeErr(desc, cfgErr.empty() ? "No hay un proveedor de IA configurado en la boveda." : cfgErr, {
+                    { "requiere_proveedor_ia", true }
+                });
+            }
+            const std::size_t maxSteps = static_cast<std::size_t>(std::clamp(args.value("max_pasos", 3), 1, 8));
+            std::vector<AiCanvas::AgentAuditEntry> history;
+            std::size_t stagedCount = 0;
+            for (std::size_t step = 0; step < maxSteps && !s.agentStopRequested; ++step) {
+                json obs = {
+                    { "objetivo", objetivo },
+                    { "pagina_activa", s.activePageIndex },
+                    { "total_paginas", s.doc.Pages().size() },
+                    { "titulo", s.doc.Title() }
+                };
+                const auto planned = planner(obs, step, history);
+                AiCanvas::AgentAuditEntry ae{};
+                ae.stepNumber = step + 1u;
+                ae.thoughtUtf8 = planned.thoughtUtf8;
+                ae.actionSummaryUtf8 = planned.operationUtf8 + ":" + planned.commandOrKeyIdUtf8;
+                if (planned.operationUtf8 == "error") {
+                    ae.ok = false;
+                    ae.diagnosticUtf8 = planned.thoughtUtf8.empty() ? "El proveedor de IA devolvio un error." : planned.thoughtUtf8;
+                    history.push_back(std::move(ae));
+                    break;
+                }
+                if (planned.operationUtf8 == "comando.ejecutar" && !planned.commandOrKeyIdUtf8.empty()) {
+                    const std::string canvasTool =
+                        (planned.commandOrKeyIdUtf8 == "objeto.agregar_texto") ? "escribir_texto"
+                        : ((planned.commandOrKeyIdUtf8 == "mate.agregar_formula") ? "insertar_ecuacion"
+                           : planned.commandOrKeyIdUtf8);
+                    const auto stRes = creator.StageToolCall(s.doc, tgt.isCanvas ? 0u : tgt.pageIndex, canvasTool, planned.params);
+                    ae.ok = stRes.accepted;
+                    ae.diagnosticUtf8 = stRes.errorOrWarningUtf8;
+                    if (stRes.accepted) ++stagedCount;
+                } else {
+                    ae.ok = false;
+                    ae.diagnosticUtf8 = planned.thoughtUtf8;
+                }
+                history.push_back(std::move(ae));
+                if (planned.isFinal) break;
+            }
+            if (stagedCount == 0u) {
+                const std::string diag = history.empty() ? "El proveedor de IA no produjo ningun paso valido." : history.back().diagnosticUtf8;
+                return MakeErr(desc, diag, { { "pasos_intentados", history.size() } });
             }
             std::string err;
             if (!creator.AcceptAllAtomic(s.doc, s.cmdStack, tgt, &err)) {
@@ -704,9 +838,8 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             const auto& ids = creator.LastCommittedObjectIds();
             for (const auto oid : ids) s.lastAgentCreatedObjectIds.push_back(oid);
             s.MarcarEdicion();
-            return MakeOk(desc, "Tarea de agente ejecutada y verificada sobre el cuaderno", {
+            return MakeOk(desc, "Tarea ejecutada por proveedor de IA real y verificada por CAS", {
                 { "object_id", ids.empty() ? std::uint64_t{ 0 } : ids.front() },
-                { "herramienta", tool },
                 { "pasos", ids.size() }
             });
         }
@@ -729,11 +862,15 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
 
         if (desc.id == "pdf.censurar_real") {
+            const std::string sensible = args.value("texto_sensible", "");
+            if (sensible.empty()) {
+                return MakeErr(desc, "Falta 'texto_sensible' para aplicar la censura destructiva de PDF.");
+            }
             std::vector<std::uint8_t> rawPdf;
             std::string err;
             if (!PdfWriter::ExportDocumentToBytes(s.doc, rawPdf, &err)) return MakeErr(desc, err);
             PdfRedactionRequest rreq{};
-            rreq.sensitiveLiteralsUtf8 = { args.value("texto_sensible", "CONFIDENCIAL") };
+            rreq.sensitiveLiteralsUtf8 = { sensible };
             std::vector<std::uint8_t> outPdf;
             const auto rep = PdfRedactor::RedactPdfBytesDestructively(rawPdf, rreq, outPdf);
             return rep.ok
@@ -791,7 +928,8 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             });
         }
         if (desc.id == "calculadora.pulsar_tecla") {
-            const std::string k = args.value("tecla", "1");
+            const std::string k = args.value("tecla", "");
+            if (k.empty()) return MakeErr(desc, "Falta 'tecla' para enviar a la calculadora.");
             s.calcQuickPanel.PressKey(k);
             return MakeOk(desc, "Tecla enviada a la calculadora", {
                 { "tecla", k }, { "entrada", s.calcQuickPanel.ActiveSlot().currentInputUtf8 },
@@ -800,7 +938,10 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
         if (desc.id == "calculadora.ejecutar_secuencia") {
             const std::string expr = args.value("expresion", "");
-            const std::string seq = args.value("secuencia", "2 + 3 EXE");
+            const std::string seq = args.value("secuencia", "");
+            if (expr.empty() && seq.empty()) {
+                return MakeErr(desc, "Falta 'expresion' o 'secuencia' de teclas para ejecutar en la calculadora.");
+            }
             const bool ok = !expr.empty() ? s.calcQuickPanel.EvaluateExpression(expr) : s.calcQuickPanel.ExecuteKeySequence(seq);
             return MakeOk(desc, ok ? "Calculo verificado" : "Secuencia procesada", {
                 { "ok", ok }, { "resultado", s.calcQuickPanel.ActiveSlot().lastResultUtf8 },
@@ -809,7 +950,7 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
         if (desc.id == "calculadora.pegar_en_pagina") {
             if (s.calcQuickPanel.ActiveSlot().lastResultUtf8.empty()) {
-                s.calcQuickPanel.EvaluateExpression("6 * 7");
+                return MakeErr(desc, "No hay ningun resultado calculado activo para pegar en el lienzo.");
             }
             const std::string tipo = args.value("tipo", "resultado");
             std::uint64_t oid = 0;
@@ -826,12 +967,27 @@ ResultadoComando ExecuteHeadlessByDescriptor(
                 json{ { "modelo", fam }, { "parametros", args.value("parametros", json::object()) } },
                 args.value("tiempo", 0.0f), args.value("porcion", 0.5f));
             if (!built.ok) return MakeErr(desc, "Familia 3D no soportada: " + fam);
+            double px = 80.0, py = 96.0;
+            s.NextCardPlacement(px, py);
             AnnotationObject obj{};
             obj.kind = ObjectKind::PlotBlock;
             obj.layerId = s.doc.ActiveLayerId();
-            obj.bounds = { 80.0, 96.0, 380.0, 260.0 };
-            obj.plotConfigUtf8 = json{ { "kind", "vitral_3d_physics" }, { "modelo", fam } }.dump();
+            obj.bounds = { args.value("x", px), args.value("y", py), args.value("w", 360.0), args.value("h", 240.0) };
+            obj.plotConfigUtf8 = json{ { "kind", "vitral_3d_physics" }, { "modelo", fam }, { "parametros", args.value("parametros", json::object()) } }.dump();
             obj.captionUtf8 = built.liveTelemetryUtf8;
+            {
+                Vitral::ThreeD::Vitral3DRenderer r3d;
+                RasterImageBgra32 img3d{};
+                if (r3d.Initialize(nullptr, nullptr) && r3d.RenderToBgra32(built.scene, 480, 320, img3d) && img3d.Valid()) {
+                    std::vector<std::uint8_t> png3d;
+                    if (WinRtPdfRenderer::EncodeBgra32ToPngBytes(img3d, png3d) && !png3d.empty()) {
+                        obj.imagePixelW = img3d.width;
+                        obj.imagePixelH = img3d.height;
+                        obj.pngBytes = png3d;
+                        obj.assetKey = s.doc.RegisterAsset(std::move(png3d));
+                    }
+                }
+            }
             auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(obj));
             const AddObjectCommand* raw = cmd.get();
             s.cmdStack.Execute(s.doc, std::move(cmd));
@@ -842,12 +998,13 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         }
         if (desc.id == "escena3d.camara") {
             const std::string vista = args.value("vista", "perspectiva");
+            Vitral::ThreeD::CameraPreset3D preset = Vitral::ThreeD::CameraPreset3D::Perspectiva;
+            if (vista == "frontal") preset = Vitral::ThreeD::CameraPreset3D::Frontal;
+            else if (vista == "lateral") preset = Vitral::ThreeD::CameraPreset3D::Lateral;
+            else if (vista == "superior") preset = Vitral::ThreeD::CameraPreset3D::Superior;
+            else if (vista == "corte") preset = Vitral::ThreeD::CameraPreset3D::Corte;
             Vitral::ThreeD::OrbitCamera3D cam{};
-            if (vista == "frontal") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Frontal);
-            else if (vista == "lateral") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Lateral);
-            else if (vista == "superior") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Superior);
-            else if (vista == "corte") cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Corte);
-            else cam.ApplyPreset(Vitral::ThreeD::CameraPreset3D::Perspectiva);
+            cam.ApplyPreset(preset);
             bool updatedScene = false;
             if (!tgt.isCanvas && tgt.pageIndex < s.doc.Pages().size()) {
                 auto& objs = s.doc.MutablePages()[tgt.pageIndex].objects;
@@ -858,6 +1015,24 @@ ResultadoComando ExecuteHeadlessByDescriptor(
                             cfg["camara_vista"] = vista;
                             cfg["corte_activo"] = cam.clipEnabled;
                             it->plotConfigUtf8 = cfg.dump();
+                            if (cfg.value("kind", "") == "vitral_3d_physics") {
+                                const auto reb = Vitral::ThreeD::NativePhysicsScenes3D::BuildFromApoyoJson(
+                                    json{ { "modelo", cfg.value("modelo", "resorte") }, { "parametros", cfg.value("parametros", json::object()) } },
+                                    0.0f, 0.5f, preset);
+                                if (reb.ok) {
+                                    Vitral::ThreeD::Vitral3DRenderer r3d;
+                                    RasterImageBgra32 img3d{};
+                                    if (r3d.Initialize(nullptr, nullptr) && r3d.RenderToBgra32(reb.scene, 480, 320, img3d) && img3d.Valid()) {
+                                        std::vector<std::uint8_t> png3d;
+                                        if (WinRtPdfRenderer::EncodeBgra32ToPngBytes(img3d, png3d) && !png3d.empty()) {
+                                            it->imagePixelW = img3d.width;
+                                            it->imagePixelH = img3d.height;
+                                            it->pngBytes = png3d;
+                                            it->assetKey = s.doc.RegisterAsset(std::move(png3d));
+                                        }
+                                    }
+                                }
+                            }
                             updatedScene = true;
                             s.MarcarEdicion();
                             break;
@@ -871,18 +1046,24 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             });
         }
         if (desc.id == "escena3d.graficar_superficie") {
+            const std::string expr = args.value("expresion", "");
+            if (expr.empty()) {
+                return MakeErr(desc, "Falta 'expresion' z(x, y) para graficar superficie 3D.");
+            }
             Vitral::ThreeD::SurfacePlot3DOptions opts{};
-            opts.exprZofXYUtf8 = args.value("expresion", "sin(x)*cos(y)");
+            opts.exprZofXYUtf8 = expr;
             opts.gridResolution = std::clamp(args.value("resolucion", 16), 4, 64);
             Vitral::ThreeD::Scene3D sc{};
             std::string err;
             if (!Vitral::ThreeD::MathPlotsAndGltf3D::BuildSurfacePlotScene(opts, sc, &err)) return MakeErr(desc, err);
             std::size_t totalVerts = 0;
             for (const auto& m : sc.meshes) totalVerts += m.vertices.size();
+            double px = 80.0, py = 96.0;
+            s.NextCardPlacement(px, py);
             AnnotationObject obj{};
             obj.kind = ObjectKind::PlotBlock;
             obj.layerId = s.doc.ActiveLayerId();
-            obj.bounds = { 80.0, 96.0, 380.0, 260.0 };
+            obj.bounds = { args.value("x", px), args.value("y", py), args.value("w", 360.0), args.value("h", 240.0) };
             obj.plotConfigUtf8 = json{
                 { "kind", "vitral_3d_surface" },
                 { "expresion", opts.exprZofXYUtf8 },
@@ -891,6 +1072,19 @@ ResultadoComando ExecuteHeadlessByDescriptor(
                 { "vertices", totalVerts }
             }.dump();
             obj.captionUtf8 = "Superficie 3D: z = " + opts.exprZofXYUtf8;
+            {
+                Vitral::ThreeD::Vitral3DRenderer r3d;
+                RasterImageBgra32 img3d{};
+                if (r3d.Initialize(nullptr, nullptr) && r3d.RenderToBgra32(sc, 480, 320, img3d) && img3d.Valid()) {
+                    std::vector<std::uint8_t> png3d;
+                    if (WinRtPdfRenderer::EncodeBgra32ToPngBytes(img3d, png3d) && !png3d.empty()) {
+                        obj.imagePixelW = img3d.width;
+                        obj.imagePixelH = img3d.height;
+                        obj.pngBytes = png3d;
+                        obj.assetKey = s.doc.RegisterAsset(std::move(png3d));
+                    }
+                }
+            }
             auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(obj));
             const AddObjectCommand* raw = cmd.get();
             s.cmdStack.Execute(s.doc, std::move(cmd));
@@ -903,7 +1097,10 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             });
         }
         if (desc.id == "stem.verificar_unidades") {
-            const std::string expr = args.value("expresion", "120 km/h | m/s");
+            const std::string expr = args.value("expresion", "");
+            if (expr.empty()) {
+                return MakeErr(desc, "Falta 'expresion' dimensional (ej. '120 km/h | m/s') para verificar unidades.");
+            }
             const auto q = StemSuperpowers::DimensionalUnitEngine::EvaluateDimensionalExpression(expr);
             const json payload = {
                 { "ok", q.ok }, { "error_dimensional", q.dimensionMismatch },
@@ -914,10 +1111,312 @@ ResultadoComando ExecuteHeadlessByDescriptor(
             }
             return MakeOk(desc, q.diagnosticUtf8, payload);
         }
+        if (desc.id == "airdrop.estado") {
+            const auto hw = AirDropWin::ProbeAwdlHardwareStatus();
+            return MakeOk(desc, hw.diagnosticUtf8, {
+                { "bluetooth_activo", hw.bluetoothRadioPresent },
+                { "mdns_listo", hw.mdnsResponderReady },
+                { "http_bplist_cpio_listo", hw.httpProtocolReady },
+                { "awdl_nativo_disponible", hw.rawAwdlInterfaceAvailable }
+            });
+        }
+        if (desc.id == "airdrop.iniciar_receptor") {
+            const auto hw = AirDropWin::ProbeAwdlHardwareStatus();
+            const auto rec = AirDropWin::AirDropMdnsRecord{};
+            const auto txt = AirDropWin::BuildMdnsTxtRecord(rec);
+            return MakeOk(desc, hw.diagnosticUtf8, {
+                { "servicio_mdns", AirDropWin::AirDropMdnsRecord::kServiceType },
+                { "puerto_default", rec.port },
+                { "flags", txt.at("flags") },
+                { "awdl_nativo_disponible", hw.rawAwdlInterfaceAvailable }
+            });
+        }
+        if (desc.id == "mate.tinta_a_ecuacion") {
+            const std::string hint = args.value("expresion", std::string{});
+            std::vector<std::uint64_t> ids = s.lassoSelectedIds;
+            if (ids.empty()) {
+                const auto& list = tgt.isCanvas ? s.doc.CanvasObjects()
+                    : (tgt.pageIndex < s.doc.Pages().size() ? s.doc.Pages()[tgt.pageIndex].objects : s.doc.CanvasObjects());
+                for (const auto& o : list) if (o.kind == ObjectKind::InkStroke) ids.push_back(o.id);
+            }
+            if (hint.empty() && ids.empty()) {
+                return MakeErr(desc, "Falta el dato 'expresion' o trazos de tinta seleccionados.");
+            }
+            DocStudio::MathHw::HandwrittenMathResult hwRes{};
+            const std::uint64_t oid = DocStudio::MathHw::HandwrittenMathEngine::ConvertSelectedInkToMathBlock(
+                s.doc, s.cmdStack, tgt, ids, hint, &hwRes);
+            s.MarcarEdicion();
+            s.statusBannerUtf8 = "Tinta a ecuacion 2D: " + hwRes.latexUtf8 + (hwRes.casEvaluatedUtf8.empty() ? "" : (" = " + hwRes.casEvaluatedUtf8));
+            return MakeOk(desc, s.statusBannerUtf8, {
+                { "object_id", oid },
+                { "corregida", hwRes.correctedExprUtf8 },
+                { "latex", hwRes.latexUtf8 },
+                { "resultado_cas", hwRes.casEvaluatedUtf8 },
+                { "verificado_cas", hwRes.casVerified },
+                { "correcciones", hwRes.correctionsApplied }
+            });
+        }
+        if (desc.id == "mate.validar_quimica") {
+            const std::string rxn = args.value("reaccion", std::string{});
+            if (rxn.empty()) return MakeErr(desc, "Falta el dato 'reaccion'.");
+            const auto chk = DocStudio::MathHw::HandwrittenMathEngine::ValidateChemicalFormulaOrReaction(rxn);
+            s.statusBannerUtf8 = "Quimica: " + chk.diagnosticUtf8;
+            return MakeOk(desc, chk.diagnosticUtf8, {
+                { "sintaxis_valida", chk.validSyntax },
+                { "es_reaccion", chk.isReaction },
+                { "balanceada", chk.balanced },
+                { "normalizada", chk.normalizedFormulaUtf8 }
+            });
+        }
+        if (desc.id == "cuaderno.portada_personalizar") {
+            const std::string preset = args.value("preset", std::string{});
+            const std::string titulo = args.value("titulo", s.doc.Title());
+            if (preset.empty() && titulo.empty()) {
+                return MakeErr(desc, "Falta el dato 'preset' o 'titulo' para personalizar la portada.");
+            }
+            if (!preset.empty()) s.activeCover.presetIdUtf8 = preset;
+            if (!titulo.empty()) s.activeCover.titleUtf8 = titulo;
+            const std::string sub = args.value("subtitulo", std::string{});
+            if (!sub.empty()) s.activeCover.subtitleUtf8 = sub;
+            if (args.contains("color")) {
+                s.activeCover.primaryColor = ColorFromJsonArg(args, s.activeCover.primaryColor);
+            }
+            const auto preview = DocStudio::ParityEngine::RenderNotebookCoverPreview(s.activeCover, 160, 210);
+            s.statusBannerUtf8 = "Portada personalizada: " + s.activeCover.titleUtf8;
+            return MakeOk(desc, s.statusBannerUtf8, {
+                { "preset", s.activeCover.presetIdUtf8 },
+                { "titulo", s.activeCover.titleUtf8 },
+                { "trazos_portada", s.activeCover.coverInkStrokes.size() },
+                { "preview_ancho", preview.width },
+                { "preview_alto", preview.height }
+            });
+        }
+        if (desc.id == "pagina.mover_y_ordenar") {
+            if (s.doc.Pages().size() < 2u) {
+                return MakeErr(desc, "El cuaderno necesita al menos 2 paginas para reordenar.");
+            }
+            const std::size_t fromIdx = (std::min)(static_cast<std::size_t>((std::max)(0, args.value("desde", 0))), s.doc.Pages().size() - 1u);
+            const std::size_t toIdx = (std::min)(static_cast<std::size_t>((std::max)(0, args.value("hasta", 1))), s.doc.Pages().size() - 1u);
+            const bool moved = DocStudio::ParityEngine::ReorderDocumentPage(s.doc, fromIdx, toIdx);
+            s.activePageIndex = toIdx;
+            s.MarcarEdicion();
+            s.statusBannerUtf8 = "Pagina reordenada (" + std::to_string(fromIdx + 1u) + " -> " + std::to_string(toIdx + 1u) + ")";
+            return MakeOk(desc, s.statusBannerUtf8, { { "movida", moved }, { "paginas", s.doc.Pages().size() }, { "activa", s.activePageIndex } });
+        }
+        if (desc.id == "documento.fusionar_duplicar") {
+            const std::string modo = args.value("modo", std::string{});
+            if (modo != "duplicar" && modo != "fusionar") {
+                return MakeErr(desc, "Falta el dato 'modo' ('duplicar' o 'fusionar').");
+            }
+            auto dup = DocStudio::ParityEngine::DuplicateDocumentDeep(s.doc, args.value("titulo", s.doc.Title() + " (Copia)"));
+            if (modo == "fusionar") {
+                DocStudio::ParityEngine::MergeDocuments(s.doc, dup);
+                s.MarcarEdicion();
+                s.statusBannerUtf8 = "Cuadernos fusionados (" + std::to_string(s.doc.Pages().size()) + " paginas)";
+                return MakeOk(desc, s.statusBannerUtf8, { { "modo", "fusionar" }, { "paginas", s.doc.Pages().size() } });
+            }
+            s.statusBannerUtf8 = "Cuaderno duplicado: " + dup.Title();
+            return MakeOk(desc, s.statusBannerUtf8, { { "modo", "duplicar" }, { "titulo_copia", dup.Title() }, { "paginas_copia", dup.Pages().size() } });
+        }
+        if (desc.id == "pdf.marcador_editar") {
+            const std::string title = args.value("titulo", std::string{});
+            if (title.empty()) return MakeErr(desc, "Falta el dato 'titulo' para el marcador PDF.");
+            const std::size_t pageIdx = static_cast<std::size_t>((std::max)(0, args.value("pagina", static_cast<int>(s.activePageIndex))));
+            const int level = std::clamp(args.value("nivel", 0), 0, 4);
+            bool ok = DocStudio::ParityEngine::UpsertEditableBookmarkOutline(s.doc, title, pageIdx, level);
+            if (args.contains("renombrar_a") && args["renombrar_a"].is_string() && !s.doc.Bookmarks().empty()) {
+                ok = DocStudio::ParityEngine::RenameBookmarkOutline(s.doc, s.doc.Bookmarks().size() - 1u, args["renombrar_a"].get<std::string>());
+            }
+            s.MarcarEdicion();
+            s.statusBannerUtf8 = "Marcador PDF actualizado: " + title;
+            return MakeOk(desc, s.statusBannerUtf8, { { "ok", ok }, { "total_marcadores", s.doc.Bookmarks().size() } });
+        }
+        if (desc.id == "tinta.ortografia") {
+            const std::string text = args.value("texto", std::string{});
+            if (text.empty()) return MakeErr(desc, "Falta el dato 'texto' para revisar ortografia.");
+            const auto checks = DocStudio::ParityEngine::HandwritingSpellchecker::CheckText(
+                text, s.noteLanguageCode, args.value("ingles_simultaneo", true));
+            json arr = json::array();
+            std::size_t errors = 0;
+            for (const auto& c : checks) {
+                if (c.misspelled) ++errors;
+                arr.push_back({ { "palabra", c.originalWordUtf8 }, { "error", c.misspelled }, { "sugerencias", c.suggestions } });
+            }
+            s.statusBannerUtf8 = "Ortografia manuscrita (" + s.noteLanguageCode + "): " + std::to_string(errors) + " sugerencias";
+            return MakeOk(desc, s.statusBannerUtf8, { { "idioma", s.noteLanguageCode }, { "errores", errors }, { "detalle", std::move(arr) } });
+        }
+        if (desc.id == "nota.idioma") {
+            const std::string lang = args.value("idioma", std::string{});
+            if (lang.empty() && !args.contains("desplazamiento_horizontal")) {
+                return MakeErr(desc, "Falta el dato 'idioma' o 'desplazamiento_horizontal'.");
+            }
+            if (!lang.empty()) s.noteLanguageCode = lang;
+            if (args.contains("desplazamiento_horizontal") && args["desplazamiento_horizontal"].is_boolean()) {
+                s.horizontalScrollMode = args["desplazamiento_horizontal"].get<bool>();
+            }
+            s.statusBannerUtf8 = "Idioma de nota: " + s.noteLanguageCode;
+            return MakeOk(desc, s.statusBannerUtf8, { { "idioma", s.noteLanguageCode }, { "horizontal", s.horizontalScrollMode } });
+        }
+        if (desc.id == "documento.importar_markdown_bloques") {
+            const std::string md = args.value("markdown", std::string{});
+            if (md.empty()) return MakeErr(desc, "Falta el dato 'markdown'.");
+            const std::size_t inserted = DocStudio::ParityEngine::ImportMarkdownBlocksIntoDocument(s.doc, s.cmdStack, tgt, md);
+            const std::string roundTrip = DocStudio::ParityEngine::ExportDocumentToMarkdownBlocks(s.doc);
+            s.MarcarEdicion();
+            s.statusBannerUtf8 = "Markdown estructurado importado (" + std::to_string(inserted) + " bloques)";
+            return MakeOk(desc, s.statusBannerUtf8, { { "bloques_insertados", inserted }, { "bytes_roundtrip", roundTrip.size() } });
+        }
+        if (desc.id == "audio.diarizar_acta") {
+            const std::string titulo = args.value("titulo", std::string{});
+            if (titulo.empty() || !args.contains("turnos") || !args["turnos"].is_array() || args["turnos"].empty()) {
+                return MakeErr(desc, "Experimental: falta una grabacion real o 'titulo' y 'turnos' transcritos (no se generan datos sinteticos).");
+            }
+            std::vector<DocStudio::ParityEngine::DiarizedSpeakerTurn> turns;
+            for (const auto& t : args["turnos"]) {
+                if (!t.is_object()) continue;
+                DocStudio::ParityEngine::DiarizedSpeakerTurn st{};
+                st.speakerLabelUtf8 = t.value("hablante", std::string{ "Hablante" });
+                st.transcriptUtf8 = t.value("texto", std::string{});
+                if (!st.transcriptUtf8.empty()) turns.push_back(std::move(st));
+            }
+            if (turns.empty()) return MakeErr(desc, "Falta texto transcrito en 'turnos'.");
+            const auto rep = DocStudio::ParityEngine::BuildMeetingNotesFromTranscript(titulo, turns);
+            std::string wasapiDetail;
+            const bool loopbackOk = DocStudio::ParityEngine::ProbeWasapiLoopbackAvailable(&wasapiDetail);
+            s.statusBannerUtf8 = "Acta generada: " + std::to_string(turns.size()) + " turnos, " + std::to_string(rep.actionItemsUtf8.size()) + " tareas";
+            return MakeOk(desc, s.statusBannerUtf8, {
+                { "turnos", turns.size() },
+                { "tareas", rep.actionItemsUtf8 },
+                { "ics_bytes", rep.icsCalendarUtf8.size() },
+                { "wasapi_loopback_disponible", loopbackOk },
+                { "wasapi_detalle", wasapiDetail }
+            });
+        }
+        if (desc.id == "ia.habilidad_flujo") {
+            const std::string accion = args.value("accion", std::string{});
+            if (accion.empty()) return MakeErr(desc, "Falta el dato 'accion'.");
+            return MakeErr(desc, "Experimental: todavía no funciona con proveedor de IA real en este comando (se deshabilitó el modo simulado local_deterministic por regla 14).");
+        }
+        if (desc.id == "pdf.exportar_solo_anotaciones") {
+            std::vector<std::uint8_t> pdfBytes;
+            std::string err;
+            const bool ok = DocStudio::ParityEngine::ExportAnnotationsOnlyPdf(s.doc, pdfBytes, &err);
+            s.statusBannerUtf8 = ok ? ("PDF solo anotaciones listo (" + std::to_string(pdfBytes.size()) + " bytes)") : err;
+            return ok
+                ? MakeOk(desc, s.statusBannerUtf8, { { "bytes", pdfBytes.size() } })
+                : MakeErr(desc, err);
+        }
+        if (desc.id == "interop.paquete_nativo") {
+            const std::string ext = args.value("formato", std::string{});
+            if (ext.empty()) return MakeErr(desc, "Falta el dato 'formato'.");
+            return MakeErr(desc, "Experimental: todavía no funciona — no se exportan archivos .goodnotes/.note/.nebo/.nsa compatibles con esas apps (regla 14).");
+        }
+        if (desc.id == "colab.espacio_equipo") {
+            if (!args.contains("miembro_id") && !args.contains("solo_wifi") && !args.contains("cifrado_e2e")) {
+                return MakeErr(desc, "Experimental: falta configurar cuenta/servidor colaborativo real o parametros explicitos (no se crean usuarios ficticios).");
+            }
+            if (args.contains("solo_wifi") && args["solo_wifi"].is_boolean()) {
+                s.collabWorkspace.SyncPolicy().wifiOnly = args["solo_wifi"].get<bool>();
+            }
+            if (args.contains("cifrado_e2e") && args["cifrado_e2e"].is_boolean()) {
+                s.collabWorkspace.SyncPolicy().e2eeEnabled = args["cifrado_e2e"].get<bool>();
+            }
+            s.statusBannerUtf8 = "Politica de sincronizacion actualizada";
+            return MakeOk(desc, s.statusBannerUtf8, {
+                { "miembros", s.collabWorkspace.Members().size() },
+                { "solo_wifi", s.collabWorkspace.SyncPolicy().wifiOnly },
+                { "cifrado_e2e", s.collabWorkspace.SyncPolicy().e2eeEnabled }
+            });
+        }
     }
 
-    // ---------------- Comandos heredados (324 CmdIds) ----------------
+    // ---------------- Comandos heredados (324+ CmdIds) ----------------
     switch (desc.legacyCmdId) {
+    case CMD_TOGGLE_CALC_PANEL: {
+        s.calcQuickPanel.Toggle();
+        return MakeOk(desc, s.calcQuickPanel.IsVisible() ? "Calculadora mostrada" : "Calculadora oculta", {
+            { "visible", s.calcQuickPanel.IsVisible() },
+            { "modelo", s.calcQuickPanel.ActiveSlot().session.modelIdUtf8 }
+        });
+    }
+    case CMD_CALC_SELECT_570LAX:
+    case CMD_CALC_SELECT_570VN:
+    case CMD_CALC_SELECT_CG50:
+    case CMD_CALC_SELECT_991CW: {
+        static const char* kModels[4] = { "fx-570LA X", "fx-570VN PLUS", "fx-CG50", "fx-991CW" };
+        const int idx = std::clamp(static_cast<int>(desc.legacyCmdId) - static_cast<int>(CMD_CALC_SELECT_570LAX), 0, 3);
+        s.calcQuickPanel.SelectModelByName(kModels[idx]);
+        return MakeOk(desc, "Modelo Casio seleccionado", {
+            { "modelo", s.calcQuickPanel.ActiveSlot().session.modelIdUtf8 },
+            { "etiqueta", s.calcQuickPanel.ActiveSlot().displayLabelEs }
+        });
+    }
+    case CMD_CALC_PASTE_2D: {
+        if (s.calcQuickPanel.ActiveSlot().lastResultUtf8.empty()) {
+            return MakeErr(desc, "Falta un calculo previo en la calculadora antes de pegar el resultado.");
+        }
+        const std::string tipo = args.value("tipo", std::string{});
+        std::uint64_t oid = 0;
+        if (tipo == "secuencia") oid = s.calcQuickPanel.PasteKeySequenceToDocument(s.doc, s.cmdStack, tgt);
+        else if (tipo == "tarjeta") oid = s.calcQuickPanel.EmbedLiveCalcCardToDocument(s.doc, s.cmdStack, tgt);
+        else if (tipo == "variable") oid = s.calcQuickPanel.LinkResultAsVariableToDocument(s.doc, s.cmdStack, tgt, args.value("variable", std::string{ "r" }));
+        else oid = s.calcQuickPanel.PasteResult2DToDocument(s.doc, s.cmdStack, tgt);
+        s.MarcarEdicion();
+        return MakeOk(desc, "Resultado de calculadora pegado en el lienzo", { { "object_id", oid }, { "tipo", tipo.empty() ? "resultado" : tipo } });
+    }
+    case CMD_CALC_EMBED_CARD: {
+        if (s.calcQuickPanel.ActiveSlot().lastResultUtf8.empty()) {
+            return MakeErr(desc, "Falta un calculo previo en la calculadora antes de insertar la tarjeta.");
+        }
+        const std::uint64_t oid = s.calcQuickPanel.EmbedLiveCalcCardToDocument(s.doc, s.cmdStack, tgt);
+        s.MarcarEdicion();
+        return MakeOk(desc, "Tarjeta viva de calculadora insertada", { { "object_id", oid } });
+    }
+    case CMD_QUICK_PHOTO_TRAY: {
+        const std::size_t maxPhotos = static_cast<std::size_t>(std::clamp(args.value("limite", 10), 1, 10));
+        const bool cleanBoard = args.value("limpiar_pizarra", false);
+        std::vector<std::filesystem::path> customDirs;
+        if (args.contains("directorio") && args["directorio"].is_string() && !args["directorio"].get<std::string>().empty()) {
+            customDirs.emplace_back(Utf8ToWide(args["directorio"].get<std::string>()));
+        }
+        const auto items = WhiteboardGeometry::ScanRecentPhotosForQuickTray(
+            maxPhotos, nullptr, customDirs.empty() ? nullptr : &customDirs, 128);
+        if (args.contains("indice") && args["indice"].is_number_integer()) {
+            const int idx = args["indice"].get<int>();
+            if (idx < 0 || static_cast<std::size_t>(idx) >= items.size()) {
+                return MakeErr(desc, "Indice de foto reciente fuera de rango.");
+            }
+            double px = 72.0, py = 80.0;
+            s.NextCardPlacement(px, py);
+            const std::uint64_t oid = WhiteboardGeometry::InsertQuickPhotoToDocument(
+                s.doc, s.cmdStack, tgt, items[static_cast<std::size_t>(idx)], cleanBoard, { px, py });
+            if (oid == 0) return MakeErr(desc, "No se pudo insertar la foto seleccionada.");
+            s.selectedObjectId = oid;
+            s.MarcarEdicion();
+            return MakeOk(desc, "Foto insertada desde bandeja rapida", {
+                { "object_id", oid },
+                { "archivo", items[static_cast<std::size_t>(idx)].filenameUtf8 },
+                { "limpiar_pizarra", cleanBoard }
+            });
+        }
+        json arr = json::array();
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            arr.push_back({
+                { "indice", i },
+                { "archivo", items[i].filenameUtf8 },
+                { "origen", items[i].sourceLabelUtf8 },
+                { "bytes", items[i].fileSizeBytes }
+            });
+        }
+        return MakeOk(desc, "Bandeja de fotos recientes lista (" + std::to_string(items.size()) + ")", {
+            { "cantidad", items.size() }, { "fotos", std::move(arr) }
+        });
+    }
+    case CMD_QUICK_CAMERA_LAUNCH: {
+        return MakeOk(desc, "Acceso directo de camara listo (ms-camera: en Windows / UIImagePicker en iPad)", {
+            { "esquema_windows", "ms-camera:" }, { "disponible", true }
+        });
+    }
     // Archivo y pestanas
     case CMD_OPEN: {
         const std::string path = args.value("ruta", args.value("path", ""));
@@ -1215,36 +1714,40 @@ ResultadoComando ExecuteHeadlessByDescriptor(
 
     // STEM (acciones reales via AppActions / Cas / Circuit)
     case CMD_ADD_FORMULA: {
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return MakeErr(desc, "Falta 'expresion' matematica para insertar la formula.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
-        const std::string expr = args.value("expresion", "F = 10 * 9.81");
         const std::string prev = args.value("paso_anterior", "");
         const auto id = AppActions::AddFormulaNodeAction(s.doc, s.cmdStack, tgt, x, y, expr, prev, s.statusBannerUtf8);
         s.MarcarEdicion();
         return MakeOk(desc, s.statusBannerUtf8, { { "object_id", id }, { "expresion", expr } });
     }
     case CMD_ADD_CIRCUIT: {
+        const std::string net = args.value("netlist", "");
+        if (net.empty()) return MakeErr(desc, "Falta 'netlist' SPICE para insertar y resolver el circuito.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
-        const std::string net = args.value("netlist", "V1 1 0 12\nR1 1 2 1000\nR2 2 0 1000");
         const double freq = args.value("frecuencia_hz", 0.0);
         const auto id = AppActions::AddCircuitNodeAction(s.doc, s.cmdStack, tgt, x, y, net, freq, s.statusBannerUtf8);
         s.MarcarEdicion();
         return MakeOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
     case CMD_ADD_KMAP: {
+        const std::string mins = args.value("minterminos", "");
+        if (mins.empty()) return MakeErr(desc, "Falta 'minterminos' (ej. '1,3,5,7') para construir el mapa de Karnaugh.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         const int vars = std::clamp(args.value("variables", 3), 2, 4);
-        const std::string mins = args.value("minterminos", "1,3,5,7");
         const auto id = AppActions::AddKMapNodeAction(s.doc, s.cmdStack, tgt, x, y, vars, mins, s.statusBannerUtf8);
         s.MarcarEdicion();
         return MakeOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
     case CMD_ADD_PLOT: {
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return MakeErr(desc, "Falta 'expresion' f(x) para generar la grafica 2D.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
-        const std::string expr = args.value("expresion", "sin(x)");
         const auto id = AppActions::AddPlotNodeAction(s.doc, s.cmdStack, tgt, x, y, expr, args.value("x_min", -6.28), args.value("x_max", 6.28), s.statusBannerUtf8);
         s.MarcarEdicion();
         return MakeOk(desc, s.statusBannerUtf8, { { "object_id", id } });
@@ -1252,7 +1755,7 @@ ResultadoComando ExecuteHeadlessByDescriptor(
     case CMD_ADD_TAPE: {
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
-        const auto id = AppActions::AddStudyTapeAction(s.doc, s.cmdStack, tgt, x, y, args.value("etiqueta", "Concepto"), args.value("respuesta", "Definicion"), s.statusBannerUtf8);
+        const auto id = AppActions::AddStudyTapeAction(s.doc, s.cmdStack, tgt, x, y, args.value("etiqueta", ""), args.value("respuesta", ""), s.statusBannerUtf8);
         s.MarcarEdicion();
         return MakeOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
@@ -1263,8 +1766,8 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         tbl.kind = ObjectKind::TableBlock;
         tbl.layerId = s.doc.ActiveLayerId();
         tbl.bounds = { x, y, 360.0, 140.0 };
-        tbl.tableJsonUtf8 = args.value("tabla_json", R"([["Magnitud","Valor"],["m","2 kg"],["a","9.81 m/s^2"]])");
-        tbl.captionUtf8 = args.value("titulo", "Tabla de datos");
+        tbl.tableJsonUtf8 = args.value("tabla_json", R"([["",""],["",""]])");
+        tbl.captionUtf8 = args.value("titulo", "");
         auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(tbl));
         const auto* raw = cmd.get();
         s.cmdStack.Execute(s.doc, std::move(cmd));
@@ -1279,7 +1782,7 @@ ResultadoComando ExecuteHeadlessByDescriptor(
         cb.layerId = s.doc.ActiveLayerId();
         cb.bounds = { x, y, 360.0, 120.0 };
         cb.codeLanguageUtf8 = args.value("lenguaje", "cpp");
-        cb.textUtf8 = args.value("codigo", "// Bloque de codigo\nint main() { return 0; }");
+        cb.textUtf8 = args.value("codigo", "");
         auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(cb));
         const auto* raw = cmd.get();
         s.cmdStack.Execute(s.doc, std::move(cmd));
@@ -1684,7 +2187,12 @@ void RegistroComandos::RegistrarTodosLosComandosDefault() {
         d.icono = spec.id;
         d.atajo = spec.atajo;
         d.palabrasClave = spec.palabrasClave;
-        d.madurez = (spec.legacyCmdId != 0 && DocStudio::Experimental::IsExperimentalCommand(spec.legacyCmdId))
+        const bool isExperimentalCanonical =
+            (d.id == "audio.diarizar_acta" || d.id == "ia.habilidad_flujo" ||
+             d.id == "interop.paquete_nativo" || d.id == "colab.espacio_equipo" ||
+             d.id == "airdrop.iniciar_receptor");
+        d.madurez = (isExperimentalCanonical ||
+                     (spec.legacyCmdId != 0 && DocStudio::Experimental::IsExperimentalCommand(spec.legacyCmdId)))
             ? Madurez::Experimental
             : Madurez::Estable;
         d.ambitoPermiso = spec.ambito;

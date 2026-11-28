@@ -190,7 +190,9 @@ double ComputeEffectiveWidth(const InkPoint& pt, const AnnotationObject& obj, do
         return (std::max)(4.0, obj.strokeWidth);
     }
     const double p = std::clamp(static_cast<double>(pt.pressure), 0.05, 1.0);
-    const double tiltMag = std::clamp(std::hypot(static_cast<double>(pt.tiltXDeg), static_cast<double>(pt.tiltYDeg)) / 65.0, 0.0, 1.2);
+    const double tx = static_cast<double>(pt.tiltXDeg);
+    const double ty = static_cast<double>(pt.tiltYDeg);
+    const double tiltMag = std::clamp(std::sqrt(tx * tx + ty * ty) / 65.0, 0.0, 1.2);
     const double speedNorm = std::clamp(speedWorldPerSec / 1800.0, 0.0, 1.0);
 
     switch (obj.penStyle) {
@@ -208,7 +210,9 @@ double ComputeEffectiveWidth(const InkPoint& pt, const AnnotationObject& obj, do
 
 double ComputeTiltAlphaMultiplier(const InkPoint& pt, InkPenStyle style) {
     if (style != InkPenStyle::Pencil) return 1.0;
-    const double tiltMag = std::clamp(std::hypot(static_cast<double>(pt.tiltXDeg), static_cast<double>(pt.tiltYDeg)) / 60.0, 0.0, 1.0);
+    const double tx = static_cast<double>(pt.tiltXDeg);
+    const double ty = static_cast<double>(pt.tiltYDeg);
+    const double tiltMag = std::clamp(std::sqrt(tx * tx + ty * ty) / 60.0, 0.0, 1.0);
     const double p = std::clamp(static_cast<double>(pt.pressure), 0.1, 1.0);
     return std::clamp(0.45 + 0.55 * p - 0.28 * tiltMag, 0.22, 0.95);
 }

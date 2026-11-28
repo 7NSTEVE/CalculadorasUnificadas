@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -164,6 +165,53 @@ int main() {
         Check(sess.SeekFromAnchoredStroke(noteStroke) && sess.PositionMs() == 95000ULL, "Anchored stroke jumped video back to 95 s");
         const double seekMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         Check(seekMs < 250.0, "Stroke-to-video seek latency < 250 ms (got " + std::to_string(seekMs) + " ms)");
+
+        // Live decoupled yt-dlp resolver negative & safety gates (offline deterministic)
+        YoutubeVideoMetadata badMeta{};
+        Check(ResolveLiveViaYtDlp("https://example.invalid/watch?v=not_youtube;calc.exe", badMeta) == YoutubeResolveStatus::InvalidUrl,
+              "ResolveLiveViaYtDlp rejects non-YouTube / injected URL");
+        YoutubeVideoMetadata missingBinMeta{};
+        const auto missingSt = ResolveLiveViaYtDlp(
+            "https://youtu.be/abcDEF_1234", missingBinMeta, "C:\\NonExistent\\yt-dlp-missing-9999.exe", 1500);
+        Check(missingSt == YoutubeResolveStatus::ResolverUnavailable &&
+              missingBinMeta.fallbackSystemBrowserUrl == "https://www.youtube.com/watch?v=abcDEF_1234",
+              "ResolveLiveViaYtDlp returns clean ResolverUnavailable fallback when binary is absent");
+
+        // 4. Real Windows Media Foundation MP4 decode + pause release + frame capture to DocumentModel
+        const std::filesystem::path mp4Path =
+            std::filesystem::temp_directory_path() / L"cuadernu_yt_mf_real_decode_test.mp4";
+        std::error_code ec;
+        std::filesystem::remove(mp4Path, ec);
+        std::string mfErr;
+        const bool wroteMp4 = WriteSyntheticTestVideoFile(mp4Path.wstring(), 160, 96, 15, 15, &mfErr);
+        Check(wroteMp4, "WriteSyntheticTestVideoFile created real MP4 via Media Foundation: " + mfErr);
+        if (wroteMp4) {
+            NativeYoutubeSession mfSess;
+            Check(mfSess.OpenMediaFoundationSource(mp4Path.wstring(), &mfErr),
+                  "OpenMediaFoundationSource decoded real MP4 poster frame: " + mfErr);
+            Check(!mfSess.IsPlaying() && mfSess.HasRealDecodedFrame(),
+                  "Media Foundation session opens paused with real decoded BGRA frame");
+            Check(mfSess.CurrentFrameBgra().width == 160 && mfSess.CurrentFrameBgra().height == 96,
+                  "Decoded Media Foundation frame dimensions match 160x96 (got " +
+                  std::to_string(mfSess.CurrentFrameBgra().width) + "x" +
+                  std::to_string(mfSess.CurrentFrameBgra().height) + ")");
+            mfSess.Play();
+            mfSess.TickMediaDecode();
+            mfSess.Pause();
+            Check(!mfSess.IsPlaying() && mfSess.IdleGpuFramesWhilePaused() == 0u,
+                  "Pause releases Media Foundation decoder cleanly");
+
+            DocumentModel mfDoc;
+            mfDoc.ResetToBlank(DocumentMode::PaginatedPdf);
+            const std::uint64_t realCapId = mfSess.CaptureFrameToDocument(
+                mfDoc, { false, 0 }, mfSess.CurrentFrameBgra(), { 40.0, 40.0, 320.0, 180.0 });
+            Check(realCapId != 0 && mfDoc.Pages()[0].objects.size() == 1u &&
+                  mfDoc.Pages()[0].objects[0].imagePixelW == 160 &&
+                  mfDoc.Pages()[0].objects[0].imagePixelH == 96 &&
+                  !mfDoc.Pages()[0].objects[0].pngBytes.empty(),
+                  "Real decoded Media Foundation frame captured into DocumentModel as PNG");
+            std::filesystem::remove(mp4Path, ec);
+        }
     }
 
     if (g_failures == 0) {

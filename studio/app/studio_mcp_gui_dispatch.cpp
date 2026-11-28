@@ -69,13 +69,63 @@ nlohmann::json HandleMcpGuiDispatch(StudioAppState* st, const nlohmann::json& re
             confirmed);
         json parityReq = req;
         parityReq["operacion"] = action;
+        const auto prevRev = st->doc.Revision();
         json resp = st->parity.DespacharJson(parityReq, actor);
         SyncParityToGui(st);
+        if (resp.contains("mensaje") && resp["mensaje"].is_string()) {
+            const std::string msg = resp["mensaje"].get<std::string>();
+            if (!msg.empty()) st->statusBannerUtf8 = msg;
+        }
+        if (st->doc.Revision() != prevRev) {
+            st->pageCache.InvalidateAll(++st->asyncGen);
+        }
+        // Forward real calculator key/expression commands straight into the hardware Casio CPU emulator!
+        if (action == "comando.ejecutar") {
+            const std::string cid = req.value("id", "");
+            if (cid == "calculadora.ejecutar_secuencia") {
+                if (!st->realCasioHost) st->realCasioHost = std::make_unique<RealCasioPanelHost>();
+                const int mIdx = CasioModelToRealIndex(st->parity.Sesion().calcQuickPanel.ActiveModel());
+                std::string expr;
+                if (req.contains("params") && req["params"].is_object()) {
+                    expr = req["params"].value("expresion", req["params"].value("secuencia", ""));
+                }
+                if (!expr.empty()) {
+                    st->realCasioHost->TapAsciiExpression(mIdx, expr);
+                }
+            } else if (cid == "calculadora.seleccionar_modelo" &&
+                       req.contains("params") && req["params"].is_object()) {
+                const std::string eng = req["params"].value("motor_cg50", req["params"].value("cg50_engine", ""));
+                if (!eng.empty()) {
+                    if (!st->realCasioHost) st->realCasioHost = std::make_unique<RealCasioPanelHost>();
+                    const bool wantOff = (eng == "official" || eng == "oficial" || eng == "dll" || eng == "dll_oficial");
+                    st->realCasioHost->SetCg50EngineMode(wantOff ? Cg50EngineMode::OfficialCasioDll : Cg50EngineMode::NativeSh7305);
+                }
+            }
+        }
         UiGlass::ApplyWindowsNativeMicaBackdrop(st->hwndMain, st->glassSettings.IsDark(), st->glassSettings.reduceTransparency);
         LayoutMainChildren(st);
         UpdateWindowTitle(st);
         InvalidateViews(st);
         return resp;
+    }
+
+    if (action == "set_cg50_engine") {
+        if (!st->realCasioHost) st->realCasioHost = std::make_unique<RealCasioPanelHost>();
+        std::string eng = req.value("engine", req.value("motor", "native"));
+        for (char& c : eng) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool wantOff = (eng == "official" || eng == "oficial" || eng == "dll" || eng == "dll_oficial");
+        st->realCasioHost->SetCg50EngineMode(wantOff ? Cg50EngineMode::OfficialCasioDll : Cg50EngineMode::NativeSh7305);
+        const bool rdy = st->realCasioHost->EnsureModelReady(2);
+        const std::string diagUtf8 = WideToUtf8(st->realCasioHost->ModelDiagnostic(2));
+        if (st->hwndCalcPanel && IsWindow(st->hwndCalcPanel)) {
+            InvalidateRect(st->hwndCalcPanel, nullptr, FALSE);
+        }
+        return json{
+            { "ok", true },
+            { "engine", wantOff ? "official_casio_dll" : "native_sh7305" },
+            { "ready", rdy },
+            { "diagnostic", diagUtf8 }
+        };
     }
 
     if (action == "get_state") {
@@ -393,6 +443,7 @@ nlohmann::json HandleMcpGuiDispatch(StudioAppState* st, const nlohmann::json& re
         RedrawWindow(st->hwndMain, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
         if (st->hwndSidebar && IsWindowVisible(st->hwndSidebar)) RedrawWindow(st->hwndSidebar, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
         if (st->hwndInspector && IsWindowVisible(st->hwndInspector)) RedrawWindow(st->hwndInspector, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (st->hwndCalcPanel && IsWindowVisible(st->hwndCalcPanel)) RedrawWindow(st->hwndCalcPanel, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
         if (st->hwndViewport && IsWindowVisible(st->hwndViewport)) RedrawWindow(st->hwndViewport, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
         const bool ok = CaptureStudioCombinedToPng(st, outW);
         return json{ { "ok", ok }, { "path", req.value("out_path", "") } };
@@ -472,6 +523,13 @@ nlohmann::json HandleMcpGuiDispatch(StudioAppState* st, const nlohmann::json& re
 #else
         return json{ { "ok", false }, { "error", "Modulo TEC Digital no habilitado en esta compilacion." } };
 #endif
+    }
+
+    if (action == "quick_photo_tray_png") {
+        const std::wstring shotW = Utf8ToWide(req.value("out_path", ""));
+        if (shotW.empty()) return json{ { "ok", false }, { "error", "out_path requerido." } };
+        RunQuickPhotoTrayDialog(st, shotW.c_str());
+        return json{ { "ok", true }, { "path", req.value("out_path", "") } };
     }
 
     if (action == "matricula_dialog_png") {

@@ -69,14 +69,13 @@ struct CardTextLayout {
 inline CardTextLayout BuildStemCardLayout(const AnnotationObject& obj, bool isDark = false, bool isHc = false) {
     CardTextLayout out{};
     std::string tagSuffix;
-    if (!obj.tags.empty()) {
-        tagSuffix = "  [";
-        for (std::size_t i = 0; i < obj.tags.size(); ++i) {
-            if (i > 0) tagSuffix += " ";
-            tagSuffix += "#" + obj.tags[i];
-        }
-        tagSuffix += "]";
+    for (const auto& tg : obj.tags) {
+        if (tg.empty() || tg.rfind("calc_session:", 0) == 0 || tg.front() == '_') continue;
+        if (tagSuffix.empty()) tagSuffix = "  [";
+        else tagSuffix += " ";
+        tagSuffix += "#" + tg;
     }
+    if (!tagSuffix.empty()) tagSuffix += "]";
 
     if (obj.kind == ObjectKind::StudyTape) {
         if (!obj.tapeRevealed) {

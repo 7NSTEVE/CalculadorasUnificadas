@@ -280,12 +280,47 @@ inline bool SaveWindowScreenshotPngW(HWND hwnd, const wchar_t* outPngPathW) {
 
     HDC scrDc = GetDC(nullptr);
     HDC memDc = CreateCompatibleDC(scrDc);
-    HBITMAP bmp = CreateCompatibleBitmap(scrDc, w, h);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(scrDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) {
+        if (bmp) DeleteObject(bmp);
+        DeleteDC(memDc);
+        ReleaseDC(nullptr, scrDc);
+        return false;
+    }
     HGDIOBJ old = SelectObject(memDc, bmp);
 
+    auto hasVisualVariance = [&]() -> bool {
+        const auto* px = static_cast<const std::uint8_t*>(bits);
+        const std::size_t totalPx = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+        if (totalPx == 0) return false;
+        const std::size_t step = std::max<std::size_t>(1u, totalPx / 4096u);
+        const std::uint8_t b0 = px[0], g0 = px[1], r0 = px[2];
+        std::size_t diffCount = 0;
+        for (std::size_t i = 0; i < totalPx; i += step) {
+            const std::uint8_t* p = px + i * 4u;
+            if (std::abs(int(p[0]) - int(b0)) + std::abs(int(p[1]) - int(g0)) + std::abs(int(p[2]) - int(r0)) > 18) {
+                if (++diffCount >= 24u) return true;
+            }
+        }
+        return false;
+    };
+
     BOOL ok = PrintWindow(hwnd, memDc, PW_RENDERFULLCONTENT);
-    if (!ok) {
+    if (!ok || !hasVisualVariance()) {
         ok = PrintWindow(hwnd, memDc, 0);
+    }
+    if (!ok || !hasVisualVariance()) {
+        SendMessageW(hwnd, WM_PRINT, reinterpret_cast<WPARAM>(memDc),
+            PRF_CLIENT | PRF_NONCLIENT | PRF_CHILDREN | PRF_ERASEBKGND | PRF_OWNED);
+        ok = TRUE;
     }
 
     bool saved = false;

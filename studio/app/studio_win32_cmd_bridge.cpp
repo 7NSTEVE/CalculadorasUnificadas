@@ -3966,10 +3966,88 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
         const bool nextHw = !st->renderer.IsHardwareAccelerationEnabled();
         st->uiPrefs.hardwareGpuAcceleration = nextHw;
         st->renderer.SetHardwareAcceleration(nextHw);
+        SyncVitralCompositorHwMode(st, nextHw);
         PersistStudioProfileNow(st);
         st->statusBannerUtf8 = nextHw
-            ? "Modo de gr\xC3\xA1""ficos: Acelerado por GPU (opcional)"
-            : "Modo de gr\xC3\xA1""ficos: Ultra Eficiente (0% GPU activo)";
+            ? (st->vitralCompositor.IsDirectCompositionActive()
+                ? "Modo de gr\xC3\xA1""ficos: Vitral GPU + DirectComposition activo"
+                : "Modo de gr\xC3\xA1""ficos: Acelerado por GPU (opcional)")
+            : "Modo de gr\xC3\xA1""ficos: Renderizado por software (D2D)";
+        break;
+    }
+    case CMD_TOGGLE_CALC_PANEL: {
+        const auto actor = CuadernU::Core::IdentidadAgente::UsuarioLocal(true);
+        CuadernU::Core::ContextoComando ctx{ st->parity.Sesion(), &st->parity.Ajustes(), actor };
+        const auto res = st->parity.Comandos().Ejecutar("calculadora.alternar", ctx, nlohmann::json::object());
+        st->statusBannerUtf8 = res.mensaje;
+        LayoutMainChildren(st);
+        if (st->hwndCalcPanel && IsWindowVisible(st->hwndCalcPanel)) {
+            InvalidateRect(st->hwndCalcPanel, nullptr, FALSE);
+        }
+        InvalidateViews(st);
+        break;
+    }
+    case CMD_CALC_SELECT_570LAX:
+    case CMD_CALC_SELECT_570VN:
+    case CMD_CALC_SELECT_CG50:
+    case CMD_CALC_SELECT_991CW: {
+        static const char* kModelNames[4] = { "fx-570LA X", "fx-570VN PLUS", "fx-CG50", "fx-991CW" };
+        const int idx = std::clamp(static_cast<int>(id) - static_cast<int>(CMD_CALC_SELECT_570LAX), 0, 3);
+        const auto actor = CuadernU::Core::IdentidadAgente::UsuarioLocal(true);
+        CuadernU::Core::ContextoComando ctx{ st->parity.Sesion(), &st->parity.Ajustes(), actor };
+        if (!st->parity.Sesion().calcQuickPanel.IsVisible()) {
+            st->parity.Sesion().calcQuickPanel.Show();
+        }
+        const auto res = st->parity.Comandos().Ejecutar("calculadora.elegir_modelo", ctx,
+            nlohmann::json{ { "modelo", kModelNames[idx] } });
+        st->statusBannerUtf8 = res.mensaje;
+        LayoutMainChildren(st);
+        if (st->hwndCalcPanel && IsWindowVisible(st->hwndCalcPanel)) {
+            InvalidateRect(st->hwndCalcPanel, nullptr, FALSE);
+        }
+        InvalidateViews(st);
+        break;
+    }
+    case CMD_CALC_PASTE_2D: {
+        const auto& slot = st->parity.Sesion().calcQuickPanel.ActiveSlot();
+        if (slot.lastResultUtf8.empty() && !slot.currentInputUtf8.empty()) {
+            st->parity.Sesion().calcQuickPanel.EvaluateExpression(slot.currentInputUtf8);
+        }
+        double px = 80.0, py = 96.0;
+        NextCardPlacement(st, px, py);
+        const std::uint64_t oid = st->parity.Sesion().calcQuickPanel.PasteResult2DToDocument(
+            st->doc, st->cmdStack, CurrentTarget(st), { px, py });
+        st->statusBannerUtf8 = (oid != 0)
+            ? "Resultado 2D pegado desde la calculadora"
+            : "Calcula una expresi\xC3\xB3n primero para pegar en la p\xC3\xA1gina";
+        UpdateWindowTitle(st);
+        InvalidateViews(st);
+        break;
+    }
+    case CMD_CALC_EMBED_CARD: {
+        const auto& slot = st->parity.Sesion().calcQuickPanel.ActiveSlot();
+        if (slot.lastResultUtf8.empty() && !slot.currentInputUtf8.empty()) {
+            st->parity.Sesion().calcQuickPanel.EvaluateExpression(slot.currentInputUtf8);
+        }
+        double px = 80.0, py = 96.0;
+        NextCardPlacement(st, px, py);
+        const std::uint64_t oid = st->parity.Sesion().calcQuickPanel.EmbedLiveCalcCardToDocument(
+            st->doc, st->cmdStack, CurrentTarget(st), { px, py, 340.0, 170.0 });
+        st->statusBannerUtf8 = (oid != 0)
+            ? "Tarjeta de c\xC3\xA1lculo insertada en la p\xC3\xA1gina"
+            : "No se pudo insertar tarjeta de c\xC3\xA1lculo";
+        UpdateWindowTitle(st);
+        InvalidateViews(st);
+        break;
+    }
+    case CMD_QUICK_PHOTO_TRAY: {
+        RunQuickPhotoTrayDialog(st);
+        break;
+    }
+    case CMD_QUICK_CAMERA_LAUNCH: {
+        ShellExecuteW(st->hwndMain, L"open", L"ms-camera:", nullptr, nullptr, SW_SHOWNORMAL);
+        st->statusBannerUtf8 = "C\xC3\xA1mara de Windows abierta; usa Fotos (Alt+F) para insertar la captura al instante";
+        InvalidateStatusOnly(st);
         break;
     }
     case CMD_MEDIA_PLAY_PAUSE: {

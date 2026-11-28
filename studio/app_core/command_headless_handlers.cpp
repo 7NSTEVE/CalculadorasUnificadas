@@ -123,20 +123,6 @@ bool ReadBytesFile(const std::wstring& pathW, std::vector<std::uint8_t>& out) {
     }
 }
 
-std::vector<std::uint8_t> MakeSyntheticPng(int w = 8, int h = 8) {
-    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 255u);
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const std::size_t i = (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 4u;
-            rgba[i + 0] = static_cast<std::uint8_t>(220 - x * 12);
-            rgba[i + 1] = static_cast<std::uint8_t>(232 - y * 10);
-            rgba[i + 2] = 248u;
-            rgba[i + 3] = 255u;
-        }
-    }
-    return DocStudio::CalcBridge::EncodeRgbaToPng(w, h, rgba);
-}
-
 const DocStudio::AnnotationObject* FindSelectedOrKind(
     const DocStudio::DocumentModel& doc,
     DocStudio::ObjectTarget tgt,
@@ -156,7 +142,7 @@ const DocStudio::AnnotationObject* FindSelectedOrKind(
     return nullptr;
 }
 
-std::uint64_t EnsureTextBoxForEdit(SesionDocumento& s, DocStudio::ObjectTarget tgt, const std::string& initialText = "Texto") {
+std::uint64_t EnsureTextBoxForEdit(SesionDocumento& s, DocStudio::ObjectTarget tgt, const std::string& initialText = "") {
     const auto* existing = FindSelectedOrKind(s.doc, tgt, s.selectedObjectId, DocStudio::ObjectKind::TextBox);
     if (existing) return existing->id;
     double x = 80.0, y = 80.0;
@@ -173,21 +159,28 @@ std::uint64_t EnsureTextBoxForEdit(SesionDocumento& s, DocStudio::ObjectTarget t
     return raw->ObjectId();
 }
 
-std::uint64_t EnsureImageForEdit(SesionDocumento& s, DocStudio::ObjectTarget tgt) {
+std::uint64_t FindImageForEdit(const SesionDocumento& s, DocStudio::ObjectTarget tgt) {
     const auto* existing = FindSelectedOrKind(s.doc, tgt, s.selectedObjectId, DocStudio::ObjectKind::Image);
-    if (existing) return existing->id;
-    double x = 80.0, y = 80.0;
-    s.NextCardPlacement(x, y);
-    DocStudio::AnnotationObject img{};
-    img.kind = DocStudio::ObjectKind::Image;
-    img.layerId = s.doc.ActiveLayerId();
-    img.bounds = { x, y, 220.0, 160.0 };
-    img.assetKey = s.doc.RegisterAsset(MakeSyntheticPng(16, 16));
-    auto cmd = std::make_unique<DocStudio::AddObjectCommand>(tgt, std::move(img));
-    const auto* raw = cmd.get();
-    s.cmdStack.Execute(s.doc, std::move(cmd));
-    s.selectedObjectId = raw->ObjectId();
-    return raw->ObjectId();
+    return existing ? existing->id : 0ull;
+}
+
+bool RasterizeCurrentPageToPng(const SesionDocumento& s, std::vector<std::uint8_t>& outPng, int& outW, int& outH) {
+    outPng.clear();
+    outW = 0;
+    outH = 0;
+    const std::string svg = DocStudio::UniversalFormatsInterop::ExportPageToSvg(s.doc, s.activePageIndex);
+    DocStudio::ImageProc::RgbaImage rgba{};
+    if (!DocStudio::ImageProc::RasterizeSimpleSvgToRgba(svg, rgba, 640, 840) || !rgba.Valid()) {
+        return false;
+    }
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool ok = DocStudio::ImageProc::EncodeRgbaToPngWic(rgba, outPng) && !outPng.empty();
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+    if (ok) {
+        outW = rgba.width;
+        outH = rgba.height;
+    }
+    return ok;
 }
 
 } // namespace
@@ -249,12 +242,17 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Subconjunto de paginas exportado en memoria", { { "paginas_objetivo", pages.size() }, { "bytes", pdfBytes.size() } });
     }
     case CMD_SIGN_PDF: {
+        const std::string firmante = args.value("firmante", "");
+        const std::string razon = args.value("razon", "");
+        if (firmante.empty() || razon.empty()) {
+            return ExtErr(desc, "Faltan 'firmante' y 'razon' para firmar el PDF digitalmente.");
+        }
         std::vector<std::uint8_t> rawPdf;
         std::string err;
         if (!PdfWriter::ExportDocumentToBytes(s.doc, rawPdf, &err)) return ExtErr(desc, err);
         PdfSignatureOptions opts{};
-        opts.signerNameUtf8 = args.value("firmante", "CuadernU");
-        opts.reasonUtf8 = args.value("razon", "Documento verificado");
+        opts.signerNameUtf8 = firmante;
+        opts.reasonUtf8 = razon;
         std::vector<std::uint8_t> signedPdf;
         if (!PdfSigner::SignPdfBytesWithSelfSigned(rawPdf, opts, signedPdf, &err)) return ExtErr(desc, err);
         const std::string outPath = args.value("ruta", "");
@@ -443,27 +441,17 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     }
     case CMD_INSERT_PRINTOUT: {
         const std::string inPath = args.value("ruta", "");
-        if (!inPath.empty()) {
-            Printout::Options popts{};
-            popts.target = tgt.isCanvas ? Printout::Target::InfiniteCanvas : Printout::Target::NotebookPages;
-            Printout::Report prep{};
-            if (!Printout::InsertPrintoutFromFile(s.doc, s.cmdStack, Utf8ToWide(inPath), popts, s.activePageIndex, { 80.0, 80.0 }, prep)) {
-                return ExtErr(desc, prep.errorUtf8.empty() ? "No se pudo insertar copia impresa." : prep.errorUtf8);
-            }
-            s.MarcarEdicion();
-            return ExtOk(desc, "Copia impresa insertada desde archivo", { { "ruta", inPath }, { "paginas", prep.pagesInserted } });
+        if (inPath.empty()) {
+            return ExtErr(desc, "Falta 'ruta' de archivo (PDF/DOCX/PPTX/imagen) para insertar como copia impresa.");
         }
-        double x = 80.0, y = 80.0;
-        s.NextCardPlacement(x, y);
-        AnnotationObject pr{};
-        pr.kind = ObjectKind::Image;
-        pr.layerId = s.doc.ActiveLayerId();
-        pr.bounds = { x, y, 420.0, 560.0 };
-        pr.captionUtf8 = args.value("titulo", "Copia impresa");
-        pr.assetKey = s.doc.RegisterAsset(MakeSyntheticPng(16, 16));
-        s.cmdStack.Execute(s.doc, std::make_unique<AddObjectCommand>(tgt, std::move(pr)));
+        Printout::Options popts{};
+        popts.target = tgt.isCanvas ? Printout::Target::InfiniteCanvas : Printout::Target::NotebookPages;
+        Printout::Report prep{};
+        if (!Printout::InsertPrintoutFromFile(s.doc, s.cmdStack, Utf8ToWide(inPath), popts, s.activePageIndex, { 80.0, 80.0 }, prep)) {
+            return ExtErr(desc, prep.errorUtf8.empty() ? "No se pudo insertar copia impresa." : prep.errorUtf8);
+        }
         s.MarcarEdicion();
-        return ExtOk(desc, "Copia impresa insertada en el documento");
+        return ExtOk(desc, "Copia impresa insertada desde archivo", { { "ruta", inPath }, { "paginas", prep.pagesInserted } });
     }
     case CMD_MIGRATE_NOTEBOOK: {
         const std::string inPath = args.value("ruta", "");
@@ -487,7 +475,9 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         };
         collect(s.doc.CanvasObjects());
         for (const auto& pg : s.doc.Pages()) collect(pg.objects);
-        if (count == 0) cir += "V1 1 0 12\nR1 1 2 1k\nR2 2 0 1k\n";
+        if (count == 0) {
+            return ExtErr(desc, "No hay bloques de circuito en el documento para exportar.");
+        }
         cir += ".end\n";
         const std::string outPath = args.value("ruta", "");
         if (!outPath.empty()) WriteUtf8File(Utf8ToWide(outPath), cir);
@@ -541,7 +531,7 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         std::string payload = args.value("contenido", "");
         const std::string inPath = args.value("ruta", "");
         if (payload.empty() && !inPath.empty()) ReadUtf8File(Utf8ToWide(inPath), payload);
-        if (payload.empty()) payload = R"({"nodes":[{"id":"n1","type":"text","x":40,"y":40,"width":220,"height":80,"text":"Nodo importado"}],"edges":[]})";
+        if (payload.empty()) return ExtErr(desc, "Falta 'contenido' JSON Canvas o 'ruta' legible para importar.");
         std::string err;
         if (!UniversalFormatsInterop::ImportFromJsonCanvas(payload, s.doc, &err)) return ExtErr(desc, err);
         s.MarcarEdicion();
@@ -554,10 +544,14 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Pagina exportada a SVG", { { "bytes", svg.size() } });
     }
     case CMD_EXPORT_PAGE_IMAGE: {
-        const auto png = MakeSyntheticPng(64, 64);
+        std::vector<std::uint8_t> png;
+        int outW = 0, outH = 0;
+        if (!RasterizeCurrentPageToPng(s, png, outW, outH)) {
+            return ExtErr(desc, "No se pudo rasterizar la pagina actual a imagen PNG.");
+        }
         const std::string outPath = args.value("ruta", "");
         if (!outPath.empty() && !WriteBytesFile(Utf8ToWide(outPath), png)) return ExtErr(desc, "Error escribiendo imagen PNG.");
-        return ExtOk(desc, "Imagen de pagina generada", { { "bytes", png.size() }, { "pagina", s.activePageIndex } });
+        return ExtOk(desc, "Imagen PNG de pagina generada", { { "bytes", png.size() }, { "ancho", outW }, { "alto", outH }, { "pagina", s.activePageIndex } });
     }
     case CMD_EXPORT_ANKI_DECK: {
         const std::string tsv = UniversalFormatsInterop::ExportStudyDeckToDelimited(s.activeDeck, '\t');
@@ -575,38 +569,30 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         std::string html = args.value("html", "");
         const std::string inPath = args.value("ruta", "");
         if (html.empty() && !inPath.empty()) ReadUtf8File(Utf8ToWide(inPath), html);
-        if (html.empty()) html = "<html><head><title>Nota OneNote</title></head><body><p>Contenido importado</p></body></html>";
+        if (html.empty()) return ExtErr(desc, "Falta 'html' o 'ruta' de archivo HTML de OneNote para importar.");
         std::string err;
         if (!UniversalFormatsInterop::ImportPageFromOneNoteGraphHtml(html, s.doc, &err)) return ExtErr(desc, err);
         s.MarcarEdicion();
         return ExtOk(desc, "HTML de OneNote importado");
     }
     case CMD_EXPORT_UNIVERSAL_PKG: {
-        const std::string ext = args.value("formato", ".goodnotes");
-        const fs::path tmpOut = args.value("ruta", "").empty()
-            ? (fs::temp_directory_path() / "cuadernu_headless_universal.goodnotes")
-            : fs::path(Utf8ToWide(args.value("ruta", "")));
+        const std::string ext = args.value("formato", ".cudoc");
+        const std::string outPath = args.value("ruta", "");
+        if (outPath.empty()) return ExtErr(desc, "Falta 'ruta' de salida para exportar paquete.");
         std::string err;
-        if (!UniversalFormatsInterop::ExportUniversalNotePackage(s.doc, tmpOut.wstring(), ext, &err)) return ExtErr(desc, err);
+        if (!UniversalFormatsInterop::ExportUniversalNotePackage(s.doc, Utf8ToWide(outPath), ext, &err)) return ExtErr(desc, err);
         std::error_code ec;
-        const auto sz = fs::file_size(tmpOut, ec);
-        if (args.value("ruta", "").empty()) fs::remove(tmpOut, ec);
-        return ExtOk(desc, "Paquete universal exportado", { { "bytes", sz }, { "formato", ext } });
+        const auto sz = fs::file_size(fs::path(Utf8ToWide(outPath)), ec);
+        return ExtOk(desc, "Paquete exportado", { { "bytes", sz }, { "formato", ext } });
     }
     case CMD_IMPORT_UNIVERSAL_PKG: {
-        const bool ephemeral = args.value("ruta", "").empty();
-        const fs::path inP = ephemeral
-            ? (fs::temp_directory_path() / "cuadernu_headless_universal_in.goodnotes")
-            : fs::path(Utf8ToWide(args.value("ruta", "")));
-        std::string err;
-        if (ephemeral) {
-            if (!UniversalFormatsInterop::ExportUniversalNotePackage(s.doc, inP.wstring(), ".goodnotes", &err)) return ExtErr(desc, err);
+        const std::string inPath = args.value("ruta", "");
+        if (inPath.empty()) return ExtErr(desc, "Falta 'ruta' de paquete a importar.");
+        std::string detected, err;
+        if (!UniversalFormatsInterop::ImportUniversalNotePackage(Utf8ToWide(inPath), s.doc, &detected, &err)) {
+            return ExtErr(desc, err);
         }
-        std::string detected;
-        const bool ok = UniversalFormatsInterop::ImportUniversalNotePackage(inP.wstring(), s.doc, &detected, &err);
-        if (ephemeral) { std::error_code ec; fs::remove(inP, ec); }
-        if (!ok) return ExtErr(desc, err);
-        return ExtOk(desc, "Paquete universal importado", { { "formato", detected }, { "paginas", s.doc.Pages().size() } });
+        return ExtOk(desc, "Paquete importado", { { "formato", detected }, { "paginas", s.doc.Pages().size() } });
     }
     case CMD_EXPORT_CSV: {
         const std::string outPath = args.value("ruta", "");
@@ -646,7 +632,7 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         if (!inPath.empty()) {
             if (!DocStudioApp::ImportFromMarkdownFile(inPath, s.doc, &err)) return ExtErr(desc, err);
         } else {
-            if (md.empty()) md = "# Nota Markdown\n\n- Elemento importado\n";
+            if (md.empty()) return ExtErr(desc, "Falta 'texto' Markdown o 'ruta' de archivo .md para importar.");
             if (!DocStudioApp::ImportFromMarkdownText(md, args.value("titulo", "Nota Markdown"), s.doc)) {
                 return ExtErr(desc, "No se pudo importar Markdown.");
             }
@@ -655,9 +641,12 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Markdown importado");
     }
     case CMD_IMPORT_NOTION_PAGE: {
-        const std::string ref = args.value("referencia", "0123456789abcdef0123456789abcdef");
+        const std::string ref = args.value("referencia", "");
+        const std::string body = args.value("cuerpo_json", "");
+        if (ref.empty() || body.empty()) {
+            return ExtErr(desc, "Faltan 'referencia' y 'cuerpo_json' de pagina de Notion para decodificar e importar.");
+        }
         const std::string pageId = NotionMarkdown::PageIdFromReference(ref);
-        const std::string body = args.value("cuerpo_json", R"({"object":"page_markdown","id":"0123456789abcdef0123456789abcdef","markdown":"# Pagina Notion\n\nContenido importado","truncated":false,"unknown_block_ids":[]})");
         std::string md, err;
         if (!NotionMarkdown::DecodePage(body, pageId, md, err)) return ExtErr(desc, err);
         DocStudioApp::ImportFromMarkdownText(md, "Notion", s.doc);
@@ -678,8 +667,9 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     // 3. STEM, Ingenieria, CAS y Calculadoras Casio
     // =========================================================================
     case CMD_CHECK_STEP: {
-        const std::string prev = args.value("paso_anterior", "2*x + 4 = 10");
-        const std::string next = args.value("paso_siguiente", "2*x = 6");
+        const std::string prev = args.value("paso_anterior", "");
+        const std::string next = args.value("paso_siguiente", "");
+        if (prev.empty() || next.empty()) return ExtErr(desc, "Faltan 'paso_anterior' y 'paso_siguiente' para verificar equivalencia.");
         const auto res = Cas::CheckAlgebraicStepV2(prev, next);
         return ExtOk(desc, res.messageUtf8, {
             { "equivalente", res.equivalent },
@@ -688,25 +678,29 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         });
     }
     case CMD_ADD_CALC_CARD: {
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' matematica para crear tarjeta de calculadora.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         CalcBridge::CalcStepRecord rec{};
         rec.modelIdUtf8 = args.value("modelo", "fx-991CW");
-        rec.expressionUtf8 = args.value("expresion", "4.7 * 2");
-        rec.keySeqUtf8 = args.value("teclas", "4.7 [x] 2 [=]");
+        rec.expressionUtf8 = expr;
+        rec.keySeqUtf8 = args.value("teclas", "");
         const auto ev = Cas::EvaluateExpression(rec.expressionUtf8);
-        rec.resultUtf8 = ev.ok ? ev.formattedResultUtf8 : "9.4";
+        if (!ev.ok) return ExtErr(desc, ev.errorUtf8.empty() ? "No se pudo evaluar la expresion." : ev.errorUtf8);
+        rec.resultUtf8 = ev.formattedResultUtf8;
         rec.latexUtf8 = CalcBridge::ExpressionToLatexUtf8(rec.expressionUtf8, rec.resultUtf8);
         const auto id = AppActions::AddCalcCardAction(s.doc, s.cmdStack, tgt, x, y, rec, s.statusBannerUtf8);
         s.MarcarEdicion();
         return ExtOk(desc, s.statusBannerUtf8, { { "object_id", id }, { "resultado", rec.resultUtf8 } });
     }
     case CMD_ADD_PLOT_3D: {
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' z(x, y) para graficar superficie 3D.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         const auto id = AppActions::AddSurface3DPlotNodeAction(
-            s.doc, s.cmdStack, tgt, x, y,
-            args.value("expresion", "sin(x)*cos(y)"),
+            s.doc, s.cmdStack, tgt, x, y, expr,
             args.value("x_min", -3.14), args.value("x_max", 3.14),
             args.value("y_min", -3.14), args.value("y_max", 3.14),
             s.statusBannerUtf8);
@@ -714,21 +708,22 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
     case CMD_ADD_MATRIX_SEL: {
+        const std::string entrada = args.value("entrada", "");
+        if (entrada.empty()) return ExtErr(desc, "Falta 'entrada' matricial o sistema de ecuaciones lineales.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         const auto id = AppActions::AddMatrixOrLinearSystemAction(
-            s.doc, s.cmdStack, tgt, x, y,
-            args.value("entrada", "2*x + y = 5; x - y = 1"),
-            s.statusBannerUtf8);
+            s.doc, s.cmdStack, tgt, x, y, entrada, s.statusBannerUtf8);
         s.MarcarEdicion();
         return ExtOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
     case CMD_ADD_TRANSIENT_LAPLACE: {
+        const std::string net = args.value("netlist", "");
+        if (net.empty()) return ExtErr(desc, "Falta 'netlist' SPICE para simulacion transitoria/Laplace.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         const auto id = AppActions::AddTransientLaplaceCircuitAction(
-            s.doc, s.cmdStack, tgt, x, y,
-            args.value("netlist", "V1 1 0 10\nR1 1 2 1k\nC1 2 0 1u"),
+            s.doc, s.cmdStack, tgt, x, y, net,
             args.value("duracion_ms", 10.0),
             args.value("frecuencia_hz", 0.0),
             args.value("nodo", 2),
@@ -737,21 +732,20 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
     case CMD_CYCLE_MATH_SUBMODE: {
-        if (!FindSelectedOrKind(s.doc, tgt, s.selectedObjectId, ObjectKind::MathBlock)) {
-            double x = 80.0, y = 80.0;
-            s.NextCardPlacement(x, y);
-            s.selectedObjectId = AppActions::AddFormulaNodeAction(s.doc, s.cmdStack, tgt, x, y, "F = 10 * 9.81", "", s.statusBannerUtf8);
-        }
+        const auto* mathObj = FindSelectedOrKind(s.doc, tgt, s.selectedObjectId, ObjectKind::MathBlock);
+        if (!mathObj) return ExtErr(desc, "No hay bloque matematico en la pagina para cambiar de submodo.");
+        s.selectedObjectId = mathObj->id;
         const bool ok = AppActions::CycleSelectedMathSubModeAction(s.doc, s.cmdStack, tgt, s.selectedObjectId, s.statusBannerUtf8);
         if (!ok) return ExtErr(desc, s.statusBannerUtf8);
         s.MarcarEdicion();
         return ExtOk(desc, s.statusBannerUtf8);
     }
     case CMD_PARAM_SLIDER: {
+        const std::string var = args.value("variable", "");
+        if (var.empty() || !args.contains("valor")) return ExtErr(desc, "Faltan 'variable' y 'valor' para actualizar el parametro.");
         const bool ok = AppActions::UpdateParameterSliderAction(
-            s.doc, s.cmdStack, tgt,
-            args.value("variable", "k"),
-            args.value("valor", 2.5),
+            s.doc, s.cmdStack, tgt, var,
+            args["valor"].get<double>(),
             args.value("min", 0.0),
             args.value("max", 10.0),
             args.value("unidad", ""),
@@ -761,7 +755,9 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, s.statusBannerUtf8);
     }
     case CMD_OCR_CONFIRM_FORMULA: {
-        auto card = Cas::CreateInterpretationCard(1, args.value("expresion", "E = 0.5 * 4 * 9"), "", 0.95);
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' reconocida para confirmar e insertar.");
+        auto card = Cas::CreateInterpretationCard(1, expr, "", 0.95);
         Cas::ConfirmInterpretationCard(card);
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
@@ -770,32 +766,34 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Formula confirmada e insertada", { { "object_id", id }, { "expresion", card.editableExprUtf8 } });
     }
     case CMD_CASIO_REVERSE_KEYS: {
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' para traducir a secuencia de teclas Casio.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         const auto id = AppActions::AddCasioReverseBridgeAction(
-            s.doc, s.cmdStack, tgt, x, y,
-            args.value("expresion", "sin(30) + cos(60)"),
+            s.doc, s.cmdStack, tgt, x, y, expr,
             args.value("modelo", "fx-991CW"),
             s.statusBannerUtf8);
         s.MarcarEdicion();
         return ExtOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
     case CMD_ADD_PHASOR_DIAG: {
+        const std::string fas = args.value("fasores", "");
+        if (fas.empty()) return ExtErr(desc, "Falta 'fasores' (ej. 'V = 120 @ 0 V; I = 4 @ -36.87 A') para diagrama fasorial.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         const auto id = AppActions::AddPhasorDiagramNodeAction(
-            s.doc, s.cmdStack, tgt, x, y,
-            args.value("fasores", "V = 120 @ 0 V; I = 4 @ -36.87 A"),
-            s.statusBannerUtf8);
+            s.doc, s.cmdStack, tgt, x, y, fas, s.statusBannerUtf8);
         s.MarcarEdicion();
         return ExtOk(desc, s.statusBannerUtf8, { { "object_id", id } });
     }
     case CMD_ADD_BODE_PLOT: {
+        const std::string net = args.value("netlist", "");
+        if (net.empty()) return ExtErr(desc, "Falta 'netlist' SPICE para generar diagrama de Bode.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         const auto id = AppActions::AddBodePlotNodeAction(
-            s.doc, s.cmdStack, tgt, x, y,
-            args.value("netlist", "V1 1 0 1\nR1 1 2 1k\nC1 2 0 1u"),
+            s.doc, s.cmdStack, tgt, x, y, net,
             args.value("nodo_salida", 2),
             args.value("f_inicio_hz", 1.0),
             args.value("f_fin_hz", 100000.0),
@@ -808,7 +806,8 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, AppActions::FormatVariableInspectorUtf8(s.doc), { { "variables", vars.size() } });
     }
     case CMD_ADV_MATH: {
-        const std::string expr = args.value("expresion", "x^2 - 5*x + 6 = 0");
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' matematica para resolver en el laboratorio CAS.");
         const auto sol = Cas::SolveDeterministic(expr, args.value("variable", "x"));
         return ExtOk(desc, sol.ok ? sol.primaryMethod.finalSummaryUtf8 : sol.errorUtf8, {
             { "resuelto", sol.ok },
@@ -818,25 +817,29 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     case CMD_CHECK_MY_WORK: {
         std::vector<std::string> lines;
         if (args.contains("pasos") && args["pasos"].is_array()) {
-            for (const auto& p : args["pasos"]) if (p.is_string()) lines.push_back(p.get<std::string>());
+            for (const auto& p : args["pasos"]) if (p.is_string() && !p.get<std::string>().empty()) lines.push_back(p.get<std::string>());
         }
-        if (lines.empty()) lines = { "2*x + 4 = 10", "2*x = 6", "x = 3" };
+        if (lines.size() < 2u) return ExtErr(desc, "Falta arreglo 'pasos' con al menos 2 lineas algebraicas para revisar.");
         const auto rep = Cas::CheckMyWork(lines);
         return ExtOk(desc, rep.summaryUtf8, { { "todo_valido", rep.allValid }, { "primer_error", rep.firstErrorLineIndex } });
     }
     case CMD_TEACH_ME: {
-        const auto resp = Cas::GenerateTeachMeSocratic(args.value("problema", "2*x + 4 = 10"), {}, args.value("variable", "x"));
+        const std::string prob = args.value("problema", "");
+        if (prob.empty()) return ExtErr(desc, "Falta 'problema' para generar pistas socraticas.");
+        const auto resp = Cas::GenerateTeachMeSocratic(prob, {}, args.value("variable", "x"));
         return ExtOk(desc, resp.contextSummaryUtf8, { { "pistas", resp.hints.size() } });
     }
     case CMD_LOCAL_QA: {
+        const std::string q = args.value("consulta", "");
+        if (q.empty()) return ExtErr(desc, "Falta 'consulta' para buscar en el cuaderno.");
         s.ftsIndex.IndexDocument("activo", s.doc);
-        const std::string q = args.value("consulta", "energia");
         const auto hits = s.ftsIndex.Query(q, 8);
         const auto syn = Cas::SynthesizeGroundedSearchAnswer(q, hits, 5);
         return ExtOk(desc, syn.synthesizedAnswerUtf8, { { "tiene_evidencia", syn.hasEvidence }, { "citas", syn.citations.size() } });
     }
     case CMD_COMPARE_4_CASIO: {
-        const std::string expr = args.value("expresion", "2*x + 3 = 11");
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' para comparar en los 4 modelos Casio.");
         const char* models[] = { "fx-570LA X", "fx-570VN PLUS", "fx-CG50", "fx-991CW" };
         json plans = json::array();
         for (const char* m : models) {
@@ -846,12 +849,14 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Comparacion en 4 modelos Casio generada", { { "modelos", std::move(plans) } });
     }
     case CMD_RECOGNIZE_CIRCUIT: {
-        const std::string net = args.value("netlist", "V1 1 0 12\nR1 1 2 1k\nR2 2 0 1k");
+        const std::string net = args.value("netlist", "");
+        if (net.empty()) return ExtErr(desc, "Falta 'netlist' SPICE para analizar el circuito.");
         const auto sol = Circuit::SolveMnaNetlist(net, 0.0);
         return ExtOk(desc, sol.ok ? sol.summaryUtf8 : sol.errorUtf8, { { "resuelto", sol.ok }, { "ramas", sol.branches.size() } });
     }
     case CMD_ENG_TOOLBOX: {
-        const std::string expr = args.value("expresion", "3 bar + 100 kPa | kPa");
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' de ingenieria o conversion dimensional.");
         const auto ev = Cas::EvaluateExpression(expr);
         return ExtOk(desc, ev.ok ? ev.formattedResultUtf8 : ev.errorUtf8, { { "ok_cas", ev.ok }, { "resultado", ev.formattedResultUtf8 } });
     }
@@ -871,11 +876,14 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Busqueda en arbol de formulas completada", { { "coincidencias", hits } });
     }
     case CMD_CONTROL_BLOCK_LAB: {
-        const auto lap = Circuit::AnalyzeSymbolicLaplaceNetlist(args.value("netlist", "V1 1 0 1\nR1 1 2 1k\nC1 2 0 1u"), args.value("nodo", 2));
+        const std::string net = args.value("netlist", "");
+        if (net.empty()) return ExtErr(desc, "Falta 'netlist' SPICE para calcular la funcion de transferencia.");
+        const auto lap = Circuit::AnalyzeSymbolicLaplaceNetlist(net, args.value("nodo", 2));
         return ExtOk(desc, lap.ok ? lap.transferFunctionUtf8 : lap.errorUtf8, { { "funcion_transferencia", lap.transferFunctionUtf8 } });
     }
     case CMD_CIRCUIT_TOPO_AUDIT: {
-        const std::string net = args.value("netlist", "V1 1 0 12\nR1 1 2 1k\nR2 2 0 2k");
+        const std::string net = args.value("netlist", "");
+        if (net.empty()) return ExtErr(desc, "Falta 'netlist' SPICE para auditar la topologia del circuito.");
         std::vector<Circuit::CircuitComponent> comps;
         std::string err;
         const bool parsed = Circuit::ParseNetlistText(net, comps, &err);
@@ -898,7 +906,9 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Evaluacion reactiva de '=' completada", { { "lineas_evaluadas", results.size() } });
     }
     case CMD_CHEMISTRY_BALANCER: {
-        const auto chem = MathChem::ReactiveMathChemistryEngine::AnalyzeAndBalanceChemistry(args.value("reaccion", "Fe2O3 + CO -> Fe + CO2"));
+        const std::string reac = args.value("reaccion", "");
+        if (reac.empty()) return ExtErr(desc, "Falta 'reaccion' quimica (ej. 'Fe2O3 + CO -> Fe + CO2') para balancear.");
+        const auto chem = MathChem::ReactiveMathChemistryEngine::AnalyzeAndBalanceChemistry(reac);
         return ExtOk(desc, chem.balanced ? chem.natural2DUtf8 : "Reaccion analizada", {
             { "balanceada", chem.balanced },
             { "ecuacion", chem.balancedEquationUtf8 },
@@ -947,9 +957,11 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Texto manuscrito actualizado (reversible)", { { "object_id", stObj->id }, { "htr", htr } });
     }
     case CMD_HTR_TO_MATH: {
+        const std::string expr = args.value("expresion", "");
+        if (expr.empty()) return ExtErr(desc, "Falta 'expresion' matematica reconocida para insertar.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
-        const auto id = AppActions::AddFormulaNodeAction(s.doc, s.cmdStack, tgt, x, y, args.value("expresion", "a^2 + b^2 = c^2"), "", s.statusBannerUtf8);
+        const auto id = AppActions::AddFormulaNodeAction(s.doc, s.cmdStack, tgt, x, y, expr, "", s.statusBannerUtf8);
         s.MarcarEdicion();
         return ExtOk(desc, "Ecuacion reconocida e insertada", { { "object_id", id } });
     }
@@ -959,9 +971,11 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Reajuste de escritura ejecutado", { { "trazos_reubicados", moved } });
     }
     case CMD_PASTE_AS_HANDWRITING: {
+        const std::string txt = args.value("texto", "");
+        if (txt.empty()) return ExtErr(desc, "Falta 'texto' para convertir a tinta manuscrita.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
-        const auto ids = SmartScriptReflowEngine::PasteTextAsHandwriting(s.doc, s.cmdStack, tgt, args.value("texto", "Hola CuadernU"), x, y);
+        const auto ids = SmartScriptReflowEngine::PasteTextAsHandwriting(s.doc, s.cmdStack, tgt, txt, x, y);
         s.MarcarEdicion();
         return ExtOk(desc, "Texto pegado como tinta manuscrita", { { "trazos", ids.size() } });
     }
@@ -1070,49 +1084,71 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     }
     case CMD_INSERT_IMAGE:
     case CMD_IMPORT_IMAGE_MULTI: {
-        std::vector<std::uint8_t> bytes;
         const std::string inPath = args.value("ruta", "");
-        if (!inPath.empty()) ReadBytesFile(Utf8ToWide(inPath), bytes);
-        if (bytes.empty()) bytes = MakeSyntheticPng(16, 16);
+        if (inPath.empty()) return ExtErr(desc, "Falta 'ruta' de imagen valida para insertar.");
+        std::vector<std::uint8_t> bytes;
+        if (!ReadBytesFile(Utf8ToWide(inPath), bytes) || bytes.empty()) {
+            return ExtErr(desc, "No se pudo leer el archivo de imagen: " + inPath);
+        }
+        ImageProc::RgbaImage decoded{};
+        const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const bool decOk = ImageProc::DecodeImageBytesWic(bytes.data(), bytes.size(), decoded) && decoded.Valid();
+        if (SUCCEEDED(hrCo)) CoUninitialize();
+        if (!decOk) return ExtErr(desc, "El archivo no es una imagen valida decodificable: " + inPath);
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         AnnotationObject img{};
         img.kind = ObjectKind::Image;
         img.layerId = s.doc.ActiveLayerId();
         img.bounds = { args.value("x", x), args.value("y", y), args.value("w", 240.0), args.value("h", 160.0) };
+        img.imagePixelW = decoded.width;
+        img.imagePixelH = decoded.height;
+        img.pngBytes = bytes;
         img.assetKey = s.doc.RegisterAsset(std::move(bytes));
         auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(img));
         const auto* raw = cmd.get();
         s.cmdStack.Execute(s.doc, std::move(cmd));
         s.selectedObjectId = raw->ObjectId();
         s.MarcarEdicion();
-        return ExtOk(desc, "Imagen insertada", { { "object_id", raw->ObjectId() } });
+        return ExtOk(desc, "Imagen real insertada", { { "object_id", raw->ObjectId() }, { "ancho", decoded.width }, { "alto", decoded.height } });
     }
     case CMD_IMG_ENHANCE_WHITEBOARD:
     case CMD_IMG_REMOVE_BG: {
-        const auto imgId = EnsureImageForEdit(s, tgt);
-        ImageProc::RgbaImage img{};
-        img.width = 8;
-        img.height = 8;
-        img.rgba.assign(8u * 8u * 4u, 240u);
-        if (desc.legacyCmdId == CMD_IMG_ENHANCE_WHITEBOARD) {
-            ImageProc::EnhanceWhiteboardLighting(img);
-        } else {
-            for (std::size_t i = 0; i < img.rgba.size(); i += 4u) {
-                if (img.rgba[i] > 230 && img.rgba[i + 1] > 230 && img.rgba[i + 2] > 230) img.rgba[i + 3] = 0;
-            }
-        }
+        const auto imgId = FindImageForEdit(s, tgt);
+        if (imgId == 0) return ExtErr(desc, "No hay ninguna imagen en la pagina para procesar.");
         const auto* cur = CanvasManip::FindObjectConst(s.doc, tgt, imgId);
-        if (cur) {
-            AnnotationObject before = *cur, after = *cur;
-            after.assetKey = s.doc.RegisterAsset(CalcBridge::EncodeRgbaToPng(img.width, img.height, img.rgba));
-            s.cmdStack.Execute(s.doc, std::make_unique<ModifyObjectCommand>(tgt, std::move(before), std::move(after)));
-            s.MarcarEdicion();
+        if (!cur) return ExtErr(desc, "No se encontro la imagen seleccionada.");
+        const std::vector<std::uint8_t>* srcBytes = !cur->pngBytes.empty() ? &cur->pngBytes : s.doc.FindAsset(cur->assetKey);
+        if (!srcBytes || srcBytes->empty()) return ExtErr(desc, "La imagen seleccionada no contiene bytes decodificables.");
+        ImageProc::RgbaImage img{};
+        std::vector<std::uint8_t> outPng;
+        const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const bool decOk = ImageProc::DecodeImageBytesWic(srcBytes->data(), srcBytes->size(), img) && img.Valid();
+        bool encOk = false;
+        if (decOk) {
+            if (desc.legacyCmdId == CMD_IMG_ENHANCE_WHITEBOARD) {
+                ImageProc::EnhanceWhiteboardLighting(img);
+            } else {
+                ImageProc::RemovePaperBackground(img);
+            }
+            encOk = ImageProc::EncodeRgbaToPngWic(img, outPng) && !outPng.empty();
         }
-        return ExtOk(desc, desc.legacyCmdId == CMD_IMG_ENHANCE_WHITEBOARD ? "Contraste de pizarra mejorado" : "Fondo claro removido", { { "object_id", imgId } });
+        if (SUCCEEDED(hrCo)) CoUninitialize();
+        if (!decOk || !encOk) return ExtErr(desc, "No se pudo decodificar o recodificar la imagen seleccionada.");
+        AnnotationObject before = *cur, after = *cur;
+        after.pngBytes = outPng;
+        after.imagePixelW = img.width;
+        after.imagePixelH = img.height;
+        after.assetKey = s.doc.RegisterAsset(std::move(outPng));
+        s.cmdStack.Execute(s.doc, std::make_unique<ModifyObjectCommand>(tgt, std::move(before), std::move(after)));
+        s.MarcarEdicion();
+        return ExtOk(desc, desc.legacyCmdId == CMD_IMG_ENHANCE_WHITEBOARD ? "Contraste de pizarra mejorado" : "Fondo claro removido", {
+            { "object_id", imgId }, { "ancho", img.width }, { "alto", img.height }
+        });
     }
     case CMD_IMG_ROTATE_90: {
-        const auto imgId = EnsureImageForEdit(s, tgt);
+        const auto imgId = FindImageForEdit(s, tgt);
+        if (imgId == 0) return ExtErr(desc, "No hay ninguna imagen en la pagina para rotar.");
         const auto* cur = CanvasManip::FindObjectConst(s.doc, tgt, imgId);
         AnnotationObject before = *cur, after = *cur;
         after.rotationDeg = std::fmod(after.rotationDeg + 90.0, 360.0);
@@ -1121,7 +1157,8 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Imagen rotada 90 grados", { { "object_id", imgId }, { "rotacion", after.rotationDeg } });
     }
     case CMD_IMG_TOGGLE_OPACITY: {
-        const auto imgId = EnsureImageForEdit(s, tgt);
+        const auto imgId = FindImageForEdit(s, tgt);
+        if (imgId == 0) return ExtErr(desc, "No hay ninguna imagen en la pagina para cambiar opacidad.");
         const auto* cur = CanvasManip::FindObjectConst(s.doc, tgt, imgId);
         AnnotationObject before = *cur, after = *cur;
         after.opacity = (after.opacity > 0.7) ? 0.45 : 1.0;
@@ -1130,7 +1167,8 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Opacidad de imagen alternada", { { "object_id", imgId }, { "opacidad", after.opacity } });
     }
     case CMD_IMG_CROP: {
-        const auto imgId = EnsureImageForEdit(s, tgt);
+        const auto imgId = FindImageForEdit(s, tgt);
+        if (imgId == 0) return ExtErr(desc, "No hay ninguna imagen en la pagina para recortar.");
         const auto* cur = CanvasManip::FindObjectConst(s.doc, tgt, imgId);
         AnnotationObject before = *cur, after = *cur;
         after.bounds.w = (std::max)(24.0, after.bounds.w * args.value("factor_w", 0.85));
@@ -1206,6 +1244,11 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Contenido actualizado", { { "object_id", tid } });
     }
     case CMD_SNIP_REGION_AS_IMAGE: {
+        std::vector<std::uint8_t> png;
+        int outW = 0, outH = 0;
+        if (!RasterizeCurrentPageToPng(s, png, outW, outH)) {
+            return ExtErr(desc, "No se pudo rasterizar el recorte de la pagina actual.");
+        }
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         AnnotationObject snip{};
@@ -1213,12 +1256,15 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         snip.layerId = s.doc.ActiveLayerId();
         snip.bounds = { args.value("x", x), args.value("y", y), args.value("w", 180.0), args.value("h", 120.0) };
         snip.captionUtf8 = "Recorte de region";
-        snip.assetKey = s.doc.RegisterAsset(MakeSyntheticPng(24, 16));
+        snip.imagePixelW = outW;
+        snip.imagePixelH = outH;
+        snip.pngBytes = png;
+        snip.assetKey = s.doc.RegisterAsset(std::move(png));
         auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(snip));
         const auto* raw = cmd.get();
         s.cmdStack.Execute(s.doc, std::move(cmd));
         s.MarcarEdicion();
-        return ExtOk(desc, "Recorte insertado como imagen", { { "object_id", raw->ObjectId() } });
+        return ExtOk(desc, "Recorte rasterizado e insertado como imagen", { { "object_id", raw->ObjectId() }, { "ancho", outW }, { "alto", outH } });
     }
     case CMD_LAYERS_MANAGER: {
         json arr = json::array();
@@ -1325,9 +1371,12 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     case CMD_STUDY_DECK:
         return ExtOk(desc, "Mazo SM-2 consultado", { { "tarjetas", s.activeDeck.cards.size() }, { "pendientes", StudySetManager::CountDueCards(s.activeDeck, 0) } });
     case CMD_IMPORT_STUDY_DECK: {
+        const std::string q = args.value("pregunta", "");
+        const std::string a = args.value("respuesta", "");
+        if (q.empty() || a.empty()) return ExtErr(desc, "Faltan 'pregunta' y 'respuesta' para importar tarjeta al mazo.");
         FlashcardItem fc{};
-        fc.questionUtf8 = args.value("pregunta", "Segunda ley de Newton");
-        fc.answerUtf8 = args.value("respuesta", "F = m * a");
+        fc.questionUtf8 = q;
+        fc.answerUtf8 = a;
         s.activeDeck.cards.push_back(std::move(fc));
         return ExtOk(desc, "Tarjetas importadas al mazo", { { "tarjetas", s.activeDeck.cards.size() } });
     }
@@ -1441,10 +1490,11 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
             { "carpeta", s.uiPrefs.autoSyncFolderUtf8 }
         });
     case CMD_WEB_CLIPPER_CAPTURE: {
+        const std::string url = args.value("url", "");
+        if (url.empty()) return ExtErr(desc, "Falta 'url' para capturar recorte web.");
+        if (!IsSafeExternalLinkUrl(url)) return ExtErr(desc, "URL bloqueada por politica de seguridad.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
-        const std::string url = args.value("url", "https://example.org/apunte");
-        if (!IsSafeExternalLinkUrl(url)) return ExtErr(desc, "URL bloqueada por politica de seguridad.");
         AnnotationObject lc{};
         lc.kind = ObjectKind::LinkCard;
         lc.layerId = s.doc.ActiveLayerId();
@@ -1458,8 +1508,9 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Recorte web insertado", { { "object_id", raw->ObjectId() }, { "url", url } });
     }
     case CMD_GROUNDED_AI_CITATIONS: {
+        const std::string q = args.value("consulta", "");
+        if (q.empty()) return ExtErr(desc, "Falta 'consulta' para buscar citas fundamentadas en el cuaderno.");
         s.ftsIndex.IndexDocument("activo", s.doc);
-        const std::string q = args.value("consulta", "formula");
         const auto hits = s.ftsIndex.Query(q, 8);
         const auto syn = Cas::SynthesizeGroundedSearchAnswer(q, hits, 5);
         return ExtOk(desc, syn.synthesizedAnswerUtf8, { { "citas", syn.citations.size() } });
@@ -1529,8 +1580,10 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
     case CMD_A11Y_TTS_STOP:
         return ExtOk(desc, "Lectura en voz alta detenida");
     case CMD_STUDY_TUTOR_STEP: {
+        const std::string prob = args.value("problema", "");
+        if (prob.empty()) return ExtErr(desc, "Falta 'problema' para ejecutar el tutor guiado.");
         const auto hint = StudyAssistantTools::RunGuidedTutor(
-            s.doc, args.value("problema", "Segunda ley de Newton"), TutorHintLevel::ConceptualHint, true, nullptr);
+            s.doc, prob, TutorHintLevel::ConceptualHint, true, nullptr);
         return ExtOk(desc, hint.responseMarkdownUtf8, { { "nivel", static_cast<int>(hint.level) } });
     }
     case CMD_STUDY_CONCEPT_MAP: {
@@ -1548,10 +1601,29 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Flujo post-clase ejecutado", { { "tareas_extraidas", rep.tasksInserted } });
     }
     case CMD_STUDY_BIBLIOGRAPHY_CITE: {
-        const std::string cite = args.value("autor", "Autor") + " (" + std::to_string(args.value("anio", 2026)) + "). " + args.value("titulo", s.doc.Title()) + ".";
+        const std::string autor = args.value("autor", "");
+        const std::string titulo = args.value("titulo", s.doc.Title());
+        if (autor.empty()) return ExtErr(desc, "Falta 'autor' para generar la cita bibliografica.");
+        const std::string cite = autor + " (" + std::to_string(args.value("anio", 2026)) + "). " + titulo + ".";
         return ExtOk(desc, "Cita bibliografica generada", { { "cita", cite } });
     }
     case CMD_GLOBAL_SCREEN_CAPTURE: {
+        std::vector<std::uint8_t> png;
+        int capW = 0, capH = 0;
+        const std::string inPath = args.value("ruta", "");
+        if (!inPath.empty()) {
+            if (!ReadBytesFile(Utf8ToWide(inPath), png) || png.empty()) return ExtErr(desc, "No se pudo leer la captura indicada.");
+            ImageProc::RgbaImage dec{};
+            const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            const bool ok = ImageProc::DecodeImageBytesWic(png.data(), png.size(), dec) && dec.Valid();
+            if (SUCCEEDED(hrCo)) CoUninitialize();
+            if (!ok) return ExtErr(desc, "Imagen de captura invalida.");
+            capW = dec.width; capH = dec.height;
+        } else {
+            if (!ImageProc::CaptureVirtualScreenPngBytes(png, capW, capH) || png.empty()) {
+                return ExtErr(desc, "No se pudo capturar la pantalla del escritorio.");
+            }
+        }
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         AnnotationObject img{};
@@ -1559,31 +1631,65 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         img.layerId = s.doc.ActiveLayerId();
         img.bounds = { x, y, 320.0, 180.0 };
         img.captionUtf8 = "Captura de pantalla";
-        img.assetKey = s.doc.RegisterAsset(MakeSyntheticPng(32, 18));
+        img.imagePixelW = capW;
+        img.imagePixelH = capH;
+        img.pngBytes = png;
+        img.assetKey = s.doc.RegisterAsset(std::move(png));
         auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(img));
         const auto* raw = cmd.get();
         s.cmdStack.Execute(s.doc, std::move(cmd));
         s.MarcarEdicion();
-        return ExtOk(desc, "Captura insertada", { { "object_id", raw->ObjectId() } });
+        return ExtOk(desc, "Captura real de pantalla insertada", { { "object_id", raw->ObjectId() }, { "ancho", capW }, { "alto", capH } });
     }
     case CMD_INSERT_VIDEO_CLIP:
     case CMD_INSERT_GIF: {
+        const std::string inPath = args.value("ruta", "");
+        if (inPath.empty()) {
+            return ExtErr(desc, desc.legacyCmdId == CMD_INSERT_VIDEO_CLIP
+                ? "Falta 'ruta' de archivo de video (MP4/WMV/MKV) para insertar."
+                : "Falta 'ruta' de archivo GIF para insertar.");
+        }
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         AnnotationObject mv{};
-        mv.kind = (desc.legacyCmdId == CMD_INSERT_VIDEO_CLIP) ? ObjectKind::VideoClip : ObjectKind::Image;
         mv.layerId = s.doc.ActiveLayerId();
         mv.bounds = { x, y, 320.0, 180.0 };
-        mv.captionUtf8 = (desc.legacyCmdId == CMD_INSERT_VIDEO_CLIP) ? "Video nativo" : "Animacion GIF";
-        mv.assetKey = s.doc.RegisterAsset(MakeSyntheticPng(16, 16));
+        if (desc.legacyCmdId == CMD_INSERT_VIDEO_CLIP) {
+            RasterImageBgra32 posterBgra{};
+            std::vector<std::uint8_t> posterPng;
+            std::uint64_t durMs = 0;
+            int vw = 0, vh = 0;
+            std::string mfErr;
+            if (!ExtractVideoPosterAndMetadata(Utf8ToWide(inPath), posterBgra, posterPng, durMs, vw, vh, &mfErr) || posterPng.empty()) {
+                return ExtErr(desc, mfErr.empty() ? "No se pudo decodificar el video con Media Foundation." : mfErr);
+            }
+            mv.kind = ObjectKind::VideoClip;
+            mv.captionUtf8 = fs::path(Utf8ToWide(inPath)).filename().string();
+            mv.videoSourcePathUtf8 = inPath;
+            mv.videoDurationMs = durMs;
+            mv.imagePixelW = vw;
+            mv.imagePixelH = vh;
+            mv.videoPosterPngBytes = posterPng;
+            mv.assetKey = s.doc.RegisterAsset(std::move(posterPng));
+        } else {
+            std::vector<std::uint8_t> gifBytes;
+            if (!ReadBytesFile(Utf8ToWide(inPath), gifBytes) || gifBytes.empty()) {
+                return ExtErr(desc, "No se pudo leer el archivo GIF: " + inPath);
+            }
+            mv.kind = ObjectKind::Image;
+            mv.captionUtf8 = fs::path(Utf8ToWide(inPath)).filename().string();
+            mv.pngBytes = gifBytes;
+            mv.assetKey = s.doc.RegisterAsset(std::move(gifBytes));
+        }
         auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(mv));
         const auto* raw = cmd.get();
         s.cmdStack.Execute(s.doc, std::move(cmd));
         s.MarcarEdicion();
-        return ExtOk(desc, "Bloque multimedia insertado", { { "object_id", raw->ObjectId() } });
+        return ExtOk(desc, "Bloque multimedia real insertado", { { "object_id", raw->ObjectId() }, { "ruta", inPath } });
     }
     case CMD_INSERT_LINK_CARD: {
-        const std::string url = args.value("url", "https://example.org");
+        const std::string url = args.value("url", "");
+        if (url.empty()) return ExtErr(desc, "Falta 'url' para insertar tarjeta de enlace.");
         if (!IsSafeExternalLinkUrl(url)) return ExtErr(desc, "URL rechazada por politica de seguridad.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
@@ -1600,6 +1706,8 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         return ExtOk(desc, "Tarjeta de enlace insertada", { { "object_id", raw->ObjectId() }, { "url", url } });
     }
     case CMD_INSERT_HTML_EMBED: {
+        const std::string html = args.value("html", "");
+        if (html.empty()) return ExtErr(desc, "Falta 'html' para insertar bloque incrustado.");
         double x = 80.0, y = 80.0;
         s.NextCardPlacement(x, y);
         AnnotationObject he{};
@@ -1607,7 +1715,7 @@ std::optional<ResultadoComando> ExecuteExtendedHeadlessCommand(
         he.layerId = s.doc.ActiveLayerId();
         he.bounds = { x, y, 360.0, 220.0 };
         he.captionUtf8 = args.value("titulo", "Bloque incrustado");
-        he.htmlSourceUtf8 = args.value("html", "<p>Contenido incrustado</p>");
+        he.htmlSourceUtf8 = html;
         auto cmd = std::make_unique<AddObjectCommand>(tgt, std::move(he));
         const auto* raw = cmd.get();
         s.cmdStack.Execute(s.doc, std::move(cmd));

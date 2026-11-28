@@ -156,7 +156,7 @@ private:
             candidates.push_back((exeDir.parent_path() / L"pdfium.dll").wstring());
         }
         candidates.push_back(L"pdfium.dll");
-        candidates.push_back(L"D:\\DevTools\\Python311\\Lib\\site-packages\\pypdfium2_raw\\pdfium.dll");
+        // Regla 9 (AGENTS.md): nunca buscar DLLs en rutas sueltas externas de la maquina.
 
         for (const auto& cand : candidates) {
             HMODULE m = LoadLibraryW(cand.c_str());

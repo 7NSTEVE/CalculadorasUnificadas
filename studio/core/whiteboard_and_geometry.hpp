@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <thread>
@@ -191,19 +192,28 @@ public:
     WhiteboardQuickInboxServer() = default;
     ~WhiteboardQuickInboxServer() { Stop(); }
 
-    bool Start(std::uint16_t preferredPort, std::string& outToken, std::uint16_t& outBoundPort, std::string* outErr = nullptr);
+    bool Start(
+        std::uint16_t preferredPort,
+        std::string& outToken,
+        std::uint16_t& outBoundPort,
+        std::string* outErr = nullptr,
+        bool bindLanAllInterfaces = false);
     void Stop();
 
     bool IsRunning() const noexcept { return running_.load(std::memory_order_acquire); }
+    bool IsLanBound() const noexcept { return lanBound_; }
     std::uint16_t Port() const noexcept { return port_; }
     const std::string& Token() const noexcept { return token_; }
     std::string PairingUrlUtf8() const;
+    std::string PairingQrPayloadUtf8() const;
+    static std::string DetectBestLanIpv4Utf8();
 
     std::vector<QuickInboxPhoto> DrainReceivedPhotos();
 
 private:
     std::atomic<bool> running_{ false };
     std::atomic<bool> stopReq_{ false };
+    bool lanBound_ = false;
     std::uint16_t port_ = 0;
     std::string token_;
     std::uintptr_t listenSocket_ = ~static_cast<std::uintptr_t>(0);
@@ -213,5 +223,38 @@ private:
 
     void ServeLoop();
 };
+
+// ============================================================================
+// E. Quick Photo Tray & Camera Shortcut (7-10 Recent Photos -> 1-Click Insert)
+// ============================================================================
+
+struct QuickPhotoCandidate {
+    std::filesystem::path fullPath;
+    std::string filenameUtf8;
+    std::string sourceLabelUtf8; // "Wi-Fi movil", "Camara", "Capturas", "Imagenes", "Descargas"
+    std::int64_t modifiedEpochSec = 0;
+    std::size_t fileSizeBytes = 0;
+    bool fromWifiInbox = false;
+    std::vector<std::uint8_t> rawBytes;
+    RasterImageBgra32 thumbnailBgra;
+};
+
+// Scans Wi-Fi inbox + Camera Roll / Screenshots / Pictures / Downloads (or explicit `extraDirs`)
+// and returns up to `maxCount` (default 10, clamped 1..10) newest photos with WIC-decoded thumbnails.
+std::vector<QuickPhotoCandidate> ScanRecentPhotosForQuickTray(
+    std::size_t maxCount = 10,
+    const std::vector<QuickInboxPhoto>* inboxPhotos = nullptr,
+    const std::vector<std::filesystem::path>* extraDirs = nullptr,
+    int thumbMaxPx = 160);
+
+// Inserts a selected quick photo onto the active notebook page or infinite whiteboard (undoable via CommandStack).
+// Optionally applies EnhanceWhiteboardBgra32(..., WhiteboardClean) on insertion.
+std::uint64_t InsertQuickPhotoToDocument(
+    DocumentModel& doc,
+    CommandStack& cmdStack,
+    ObjectTarget target,
+    const QuickPhotoCandidate& candidate,
+    bool applyWhiteboardClean = false,
+    DocPoint placePos = { 64.0, 72.0 });
 
 } // namespace DocStudio::WhiteboardGeometry

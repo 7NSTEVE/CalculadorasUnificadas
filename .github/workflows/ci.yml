@@ -89,6 +89,22 @@ jobs:
         run: |
           python tools/check_workspace_hygiene.py
 
+  cuadernu-cloud-worker:
+    name: CuadernU Cloud Cloudflare Worker & Durable Object Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Cloudflare Worker, CRDT, WebSocket & Auth Tests
+        run: |
+          node --test apps/cloud/tests/cloud.test.mjs
+
   native-core-linux:
     name: Native C++ Core & SH7305 Hardware Tests (Linux GCC)
     runs-on: ubuntu-latest

@@ -330,7 +330,7 @@ public:
         }
     }
 
-    std::string ReadToken() {
+    std::string_view ReadTokenView() noexcept {
         SkipWsAndComments();
         if (pos_ >= size_) return {};
         const std::uint8_t c = data_[pos_];
@@ -343,21 +343,31 @@ public:
             return ">>";
         }
         if (IsPdfDelimiter(c)) {
-            ++pos_;
-            return std::string(1, static_cast<char>(c));
+            const std::size_t start = pos_++;
+            return std::string_view(reinterpret_cast<const char*>(data_ + start), 1);
         }
         const std::size_t start = pos_;
         while (pos_ < size_ && !IsPdfWhitespace(data_[pos_]) && !IsPdfDelimiter(data_[pos_])) {
             ++pos_;
         }
-        return std::string(reinterpret_cast<const char*>(data_ + start), pos_ - start);
+        return std::string_view(reinterpret_cast<const char*>(data_ + start), pos_ - start);
+    }
+
+    std::string_view PeekTokenView() noexcept {
+        const std::size_t saved = pos_;
+        const std::string_view t = ReadTokenView();
+        pos_ = saved;
+        return t;
+    }
+
+    std::string ReadToken() {
+        const std::string_view sv = ReadTokenView();
+        return std::string(sv.data(), sv.size());
     }
 
     std::string PeekToken() {
-        const std::size_t saved = pos_;
-        std::string t = ReadToken();
-        pos_ = saved;
-        return t;
+        const std::string_view sv = PeekTokenView();
+        return std::string(sv.data(), sv.size());
     }
 
     PdfValue ParseValue(int depth = 0, bool allowStream = true) {
@@ -524,29 +534,44 @@ public:
             return val;
         }
 
-        const std::string tok = ReadToken();
+        const std::string_view tok = ReadTokenView();
         if (tok == "true") { val.kind = PdfValue::Kind::Bool; val.boolVal = true; return val; }
         if (tok == "false") { val.kind = PdfValue::Kind::Bool; val.boolVal = false; return val; }
         if (tok == "null") { val.kind = PdfValue::Kind::Null; return val; }
 
         if (!tok.empty() && (std::isdigit(static_cast<unsigned char>(tok[0])) || tok[0] == '+' || tok[0] == '-' || tok[0] == '.')) {
-            const bool hasDot = (tok.find('.') != std::string::npos);
+            char numBuf[64];
+            std::string longNum;
+            const char* numStr = nullptr;
+            if (tok.size() < sizeof(numBuf)) {
+                std::memcpy(numBuf, tok.data(), tok.size());
+                numBuf[tok.size()] = '\0';
+                numStr = numBuf;
+            } else {
+                longNum.assign(tok.data(), tok.size());
+                numStr = longNum.c_str();
+            }
+            const bool hasDot = (tok.find('.') != std::string_view::npos);
             if (!hasDot) {
                 char* endp = nullptr;
-                const long long iv = std::strtoll(tok.c_str(), &endp, 10);
+                const long long iv = std::strtoll(numStr, &endp, 10);
                 if (endp && *endp == '\0') {
-                    // Check "<gen> R" lookahead without clobbering
+                    // Check "<gen> R" lookahead without clobbering or allocating strings
                     if (iv > 0) {
                         const std::size_t saved = pos_;
-                        const std::string t2 = ReadToken();
-                        const std::string t3 = ReadToken();
-                        if (t3 == "R" && !t2.empty() && std::isdigit(static_cast<unsigned char>(t2[0]))) {
-                            char* e2 = nullptr;
-                            const long long gen = std::strtoll(t2.c_str(), &e2, 10);
-                            if (e2 && *e2 == '\0' && gen >= 0) {
-                                val.kind = PdfValue::Kind::Ref;
-                                val.refVal = { static_cast<std::uint32_t>(iv), static_cast<std::uint16_t>(gen) };
-                                return val;
+                        const std::string_view t2 = ReadTokenView();
+                        if (!t2.empty() && std::isdigit(static_cast<unsigned char>(t2[0]))) {
+                            const std::string_view t3 = ReadTokenView();
+                            if (t3 == "R" && t2.size() < sizeof(numBuf)) {
+                                std::memcpy(numBuf, t2.data(), t2.size());
+                                numBuf[t2.size()] = '\0';
+                                char* e2 = nullptr;
+                                const long long gen = std::strtoll(numBuf, &e2, 10);
+                                if (e2 && *e2 == '\0' && gen >= 0) {
+                                    val.kind = PdfValue::Kind::Ref;
+                                    val.refVal = { static_cast<std::uint32_t>(iv), static_cast<std::uint16_t>(gen) };
+                                    return val;
+                                }
                             }
                         }
                         pos_ = saved;
@@ -557,7 +582,7 @@ public:
                 }
             }
             char* endp = nullptr;
-            const double dv = std::strtod(tok.c_str(), &endp);
+            const double dv = std::strtod(numStr, &endp);
             if (endp && *endp == '\0') {
                 val.kind = PdfValue::Kind::Real;
                 val.realVal = dv;
@@ -1093,6 +1118,11 @@ struct LayoutFont {
     double widthScale = 0.001;               // glyph units -> text space (FontMatrix.a for Type3)
     double ascent = 0.80;                    // text space, per unit of font size
     double descent = -0.20;
+    // Precomputed O(1) lookup tables for 1-byte simple fonts (avoids repeated AGL/Std14 binary search per glyph)
+    std::array<double, 256> fastAdvance{};
+    std::array<std::string, 256> fastUtf8{};
+    std::array<bool, 256> fastBlank{};
+    bool hasFastTables = false;
 };
 
 using LayoutFontMap = std::unordered_map<std::uint32_t, std::shared_ptr<const LayoutFont>>;
@@ -1414,6 +1444,73 @@ std::shared_ptr<const LayoutFont> LoadLayoutFont(const PdfDocument& doc, const P
             }
         }
     }
+    // Precompute O(1) simple-font advance/UTF-8/blank tables once per font object
+    for (std::size_t c = 0; c < 256; ++c) {
+        double adv = 0.5;
+        if (lf->hasWidth[c]) {
+            adv = lf->widths[c] * lf->widthScale;
+        } else if (lf->std14) {
+            int w = -1;
+            if (!lf->glyphNames[c].empty()) w = Std14Width(*lf->std14, lf->glyphNames[c]);
+            else if (const char* n = PdfFontData::kWinAnsiEncoding[c]) w = Std14Width(*lf->std14, n);
+            if (w >= 0) adv = w * 0.001;
+            else if (lf->missingWidth > 0.0) adv = lf->missingWidth * lf->widthScale;
+        } else if (lf->missingWidth > 0.0) {
+            adv = lf->missingWidth * lf->widthScale;
+        }
+        lf->fastAdvance[c] = adv;
+
+        std::string u;
+        bool resolved = false;
+        if (lf->hasToUnicode) {
+            const auto it = lf->toUnicode.codeToUtf8.find(static_cast<std::uint32_t>(c));
+            if (it != lf->toUnicode.codeToUtf8.end()) {
+                u = it->second;
+                resolved = true;
+            }
+        }
+        if (!resolved) {
+            if (!lf->glyphNames[c].empty() && GlyphNameToUtf8(lf->glyphNames[c], u)) {
+                resolved = true;
+            } else if (lf->glyphNames[c].empty() && c >= 32u) {
+                u = WinAnsiByteToUtf8(static_cast<std::uint8_t>(c));
+            }
+        }
+        u.erase(std::remove_if(u.begin(), u.end(), [](char ch) {
+            const auto ub = static_cast<unsigned char>(ch);
+            return ub < 0x20u && ub != '\t';
+        }), u.end());
+        bool blank = false;
+        if (u.empty()) {
+            blank = (c == 32u);
+        } else {
+            blank = true;
+            for (std::size_t bi = 0; bi < u.size();) {
+                const auto b0 = static_cast<std::uint8_t>(u[bi]);
+                std::uint32_t cp = b0;
+                std::size_t bn = 1;
+                if (b0 >= 0xF0u && bi + 3 < u.size()) {
+                    cp = ((b0 & 0x07u) << 18) | ((static_cast<std::uint8_t>(u[bi + 1]) & 0x3Fu) << 12) |
+                         ((static_cast<std::uint8_t>(u[bi + 2]) & 0x3Fu) << 6) | (static_cast<std::uint8_t>(u[bi + 3]) & 0x3Fu);
+                    bn = 4;
+                } else if (b0 >= 0xE0u && bi + 2 < u.size()) {
+                    cp = ((b0 & 0x0Fu) << 12) | ((static_cast<std::uint8_t>(u[bi + 1]) & 0x3Fu) << 6) |
+                         (static_cast<std::uint8_t>(u[bi + 2]) & 0x3Fu);
+                    bn = 3;
+                } else if (b0 >= 0xC0u && bi + 1 < u.size()) {
+                    cp = ((b0 & 0x1Fu) << 6) | (static_cast<std::uint8_t>(u[bi + 1]) & 0x3Fu);
+                    bn = 2;
+                }
+                const bool isSp = cp == 0x20u || cp == 0x09u || cp == 0x0Au || cp == 0x0Du || cp == 0xA0u ||
+                                  (cp >= 0x2000u && cp <= 0x200Bu) || cp == 0x202Fu || cp == 0x205Fu || cp == 0x3000u;
+                if (!isSp) { blank = false; break; }
+                bi += bn;
+            }
+        }
+        lf->fastUtf8[c] = std::move(u);
+        lf->fastBlank[c] = blank;
+    }
+    lf->hasFastTables = true;
     return lf;
 }
 
@@ -1426,6 +1523,17 @@ const LayoutFont& FallbackLayoutFont() {
         }
         f.ascent = 0.718;
         f.descent = -0.207;
+        for (std::size_t c = 0; c < 256; ++c) {
+            int w = -1;
+            if (f.std14 && !f.glyphNames[c].empty()) w = Std14Width(*f.std14, f.glyphNames[c]);
+            f.fastAdvance[c] = (w >= 0) ? (w * 0.001) : 0.5;
+            std::string u;
+            if (!f.glyphNames[c].empty()) GlyphNameToUtf8(f.glyphNames[c], u);
+            else if (c >= 32u) u = WinAnsiByteToUtf8(static_cast<std::uint8_t>(c));
+            f.fastBlank[c] = u.empty() ? (c == 32u) : (u == " " || u == "\t" || u == "\xC2\xA0");
+            f.fastUtf8[c] = std::move(u);
+        }
+        f.hasFastTables = true;
         return f;
     }();
     return kFallback;
@@ -1599,7 +1707,11 @@ std::uint32_t ComposeLatinAccent(std::uint32_t accent, std::uint32_t base) noexc
 void ComposeSpacingAccents(std::vector<LayoutGlyph>& glyphs) {
     bool anyMerged = false;
     for (std::size_t i = 0; i < glyphs.size(); ++i) {
-        const std::uint32_t acc = SoleCodepoint(glyphs[i].utf8);
+        const std::string& us = glyphs[i].utf8;
+        if (us.empty()) continue;
+        const auto b0 = static_cast<std::uint8_t>(us[0]);
+        if (b0 < 0x80u && b0 != 0x60u && b0 != 0x5Eu && b0 != 0x7Eu) continue;
+        const std::uint32_t acc = SoleCodepoint(us);
         if (acc == 0) continue;
         const bool isAccent = acc == 0x00B4u || acc == 0x0060u || acc == 0x00A8u || acc == 0x02C6u ||
                               acc == 0x005Eu || acc == 0x02DCu || acc == 0x007Eu || acc == 0x00B8u ||
@@ -1655,6 +1767,8 @@ public:
         TextMat tm;
         TextMat tlm;
         std::vector<PdfValue> ops;
+        ops.reserve(16);
+        char numBuf[64];
         while (!pr.Eof()) {
             pr.SkipWsAndComments();
             if (pr.Eof()) break;
@@ -1664,12 +1778,22 @@ public:
                 if (ops.size() > 4096u) ops.clear();
                 continue;
             }
-            const std::string tok = pr.ReadToken();
+            const std::string_view tok = pr.ReadTokenView();
             if (tok.empty()) break;
             const char t0 = tok[0];
             if (std::isdigit(static_cast<unsigned char>(t0)) || t0 == '-' || t0 == '+' || t0 == '.') {
+                std::string longNum;
+                const char* numStr = nullptr;
+                if (tok.size() < sizeof(numBuf)) {
+                    std::memcpy(numBuf, tok.data(), tok.size());
+                    numBuf[tok.size()] = '\0';
+                    numStr = numBuf;
+                } else {
+                    longNum.assign(tok.data(), tok.size());
+                    numStr = longNum.c_str();
+                }
                 char* ep = nullptr;
-                const double d = std::strtod(tok.c_str(), &ep);
+                const double d = std::strtod(numStr, &ep);
                 if (ep && *ep == '\0') {
                     PdfValue nv;
                     nv.kind = PdfValue::Kind::Real;
@@ -1785,38 +1909,72 @@ private:
     }
 
     void Show(const std::string& bytes, State& st, TextMat& tm) {
+        if (bytes.empty()) return;
         const LayoutFont& f = st.font ? *st.font : FallbackLayoutFont();
+        const TextMat scale{ st.tfs * st.th, 0.0, 0.0, st.tfs, 0.0, st.ts };
+        const TextMat t0 = MatMul(tm, st.ctm);
+        TextMat trm = MatMul(scale, t0);
+        const double em = std::hypot(trm.c, trm.d);
+        const double dcx = f.descent * trm.c;
+        const double dcy = f.descent * trm.d;
+        const double acx = f.ascent * trm.c;
+        const double acy = f.ascent * trm.d;
+        const bool fastSimple = (!f.composite && f.hasFastTables);
+
+        if (glyphs.capacity() < glyphs.size() + bytes.size() && glyphs.size() + bytes.size() <= kMaxGlyphs) {
+            glyphs.reserve(glyphs.size() + bytes.size());
+        }
+
         std::size_t i = 0;
         while (i < bytes.size()) {
             std::uint32_t code = 0;
-            const int n = NextCharCode(f, bytes, i, code);
-            i += static_cast<std::size_t>(n);
-            const double w0 = GlyphAdvance(f, code);
+            int n = 1;
+            double w0 = 0.0;
+            if (fastSimple) {
+                code = static_cast<std::uint8_t>(bytes[i++]);
+                w0 = f.fastAdvance[code];
+            } else {
+                n = NextCharCode(f, bytes, i, code);
+                i += static_cast<std::size_t>(n);
+                w0 = GlyphAdvance(f, code);
+            }
             const bool singleByteSpace = (n == 1 && code == 32u);
             if (glyphs.size() < kMaxGlyphs) {
-                const TextMat scale{ st.tfs * st.th, 0.0, 0.0, st.tfs, 0.0, st.ts };
-                const TextMat trm = MatMul(MatMul(scale, tm), st.ctm);
                 LayoutGlyph g;
-                GlyphUtf8(f, code, g.utf8);
-                StripControlChars(g.utf8);
-                g.blank = g.utf8.empty() ? singleByteSpace : IsBlankUtf8(g.utf8);
-                double px[4];
-                double py[4];
-                MatApply(trm, 0.0, f.descent, px[0], py[0]);
-                MatApply(trm, w0, f.descent, px[1], py[1]);
-                MatApply(trm, 0.0, f.ascent, px[2], py[2]);
-                MatApply(trm, w0, f.ascent, px[3], py[3]);
-                g.x0 = (std::min)((std::min)(px[0], px[1]), (std::min)(px[2], px[3]));
-                g.x1 = (std::max)((std::max)(px[0], px[1]), (std::max)(px[2], px[3]));
-                g.y0 = (std::min)((std::min)(py[0], py[1]), (std::min)(py[2], py[3]));
-                g.y1 = (std::max)((std::max)(py[0], py[1]), (std::max)(py[2], py[3]));
-                MatApply(trm, 0.0, 0.0, g.ox, g.oy);
-                MatApply(trm, w0, 0.0, g.ex, g.ey);
-                g.em = std::hypot(trm.c, trm.d);
+                if (fastSimple) {
+                    g.utf8 = f.fastUtf8[code];
+                    g.blank = f.fastBlank[code];
+                } else {
+                    GlyphUtf8(f, code, g.utf8);
+                    StripControlChars(g.utf8);
+                    g.blank = g.utf8.empty() ? singleByteSpace : IsBlankUtf8(g.utf8);
+                }
+                const double wa = w0 * trm.a;
+                const double wb = w0 * trm.b;
+                const double px0 = trm.e + dcx;
+                const double py0 = trm.f + dcy;
+                const double px1 = px0 + wa;
+                const double py1 = py0 + wb;
+                const double px2 = trm.e + acx;
+                const double py2 = trm.f + acy;
+                const double px3 = px2 + wa;
+                const double py3 = py2 + wb;
+                g.x0 = (std::min)((std::min)(px0, px1), (std::min)(px2, px3));
+                g.x1 = (std::max)((std::max)(px0, px1), (std::max)(px2, px3));
+                g.y0 = (std::min)((std::min)(py0, py1), (std::min)(py2, py3));
+                g.y1 = (std::max)((std::max)(py0, py1), (std::max)(py2, py3));
+                g.ox = trm.e;
+                g.oy = trm.f;
+                g.ex = trm.e + wa;
+                g.ey = trm.f + wb;
+                g.em = em;
                 glyphs.push_back(std::move(g));
             }
             const double tx = (w0 * st.tfs + st.tc + (singleByteSpace ? st.tw : 0.0)) * st.th;
-            tm = MatMul(MatTranslate(tx, 0.0), tm);
+            tm.e += tx * tm.a;
+            tm.f += tx * tm.b;
+            trm.e += tx * t0.a;
+            trm.f += tx * t0.b;
         }
     }
 
@@ -1965,6 +2123,14 @@ struct PdfDocument::TextFontCache {
 };
 
 std::string NormalizeLigaturesUtf8(const std::string& inUtf8) {
+    bool hasEf = false;
+    for (std::size_t i = 0; i + 2 < inUtf8.size(); ++i) {
+        if (static_cast<std::uint8_t>(inUtf8[i]) == 0xEFu && static_cast<std::uint8_t>(inUtf8[i + 1]) == 0xACu) {
+            hasEf = true;
+            break;
+        }
+    }
+    if (!hasEf) return inUtf8;
     std::string out;
     out.reserve(inUtf8.size());
     for (std::size_t i = 0; i < inUtf8.size();) {
@@ -2134,7 +2300,8 @@ bool PdfDocument::LoadFromBytes(std::vector<std::uint8_t> bytes, std::string* ou
         return false;
     }
 
-    std::vector<std::uint32_t> visited;
+    std::unordered_set<std::uint32_t> visited;
+    visited.reserve(xref_.size());
     CollectPages(pagesNode->refVal, { 0.0, 0.0, 595.0, 842.0 }, { 0.0, 0.0, 595.0, 842.0 }, false, 0, nullptr, visited, 0);
     loaded_ = true;
     return true;
@@ -2190,10 +2357,18 @@ bool PdfDocument::ParseClassicXref(std::size_t offset, PdfDict& outTrailer, std:
         if (outErr) *outErr = "Se esperaba secci\xC3\xB3n xref.";
         return false;
     }
+    auto parseUInt = [](std::string_view sv) noexcept -> std::uint64_t {
+        std::uint64_t v = 0;
+        for (char ch : sv) {
+            if (ch >= '0' && ch <= '9') v = v * 10ull + static_cast<std::uint64_t>(ch - '0');
+            else break;
+        }
+        return v;
+    };
     while (!r.Eof()) {
-        const std::string t = r.PeekToken();
+        const std::string_view t = r.PeekTokenView();
         if (t == "trailer") {
-            r.ReadToken();
+            r.ReadTokenView();
             PdfValue tr = r.ParseValue(0, false);
             if (tr.kind == PdfValue::Kind::Dict) {
                 outTrailer = std::move(tr.dictVal);
@@ -2202,19 +2377,20 @@ bool PdfDocument::ParseClassicXref(std::size_t offset, PdfDict& outTrailer, std:
             if (outErr) *outErr = "Trailer PDF inv\xC3\xA1lido.";
             return false;
         }
-        const std::string startStr = r.ReadToken();
-        const std::string countStr = r.ReadToken();
+        const std::string_view startStr = r.ReadTokenView();
+        const std::string_view countStr = r.ReadTokenView();
         if (startStr.empty() || countStr.empty()) break;
-        const std::uint32_t startObj = static_cast<std::uint32_t>(std::strtoul(startStr.c_str(), nullptr, 10));
-        const std::uint32_t count = static_cast<std::uint32_t>(std::strtoul(countStr.c_str(), nullptr, 10));
+        const std::uint32_t startObj = static_cast<std::uint32_t>(parseUInt(startStr));
+        const std::uint32_t count = static_cast<std::uint32_t>(parseUInt(countStr));
         if (count > 2000000u) {
             if (outErr) *outErr = "Conteo xref excesivo.";
             return false;
         }
+        xref_.reserve(xref_.size() + count);
         for (std::uint32_t i = 0; i < count; ++i) {
-            const std::string offTok = r.ReadToken();
-            const std::string genTok = r.ReadToken();
-            const std::string flagTok = r.ReadToken();
+            const std::string_view offTok = r.ReadTokenView();
+            const std::string_view genTok = r.ReadTokenView();
+            const std::string_view flagTok = r.ReadTokenView();
             if (flagTok.empty()) break;
             if (flagTok == "n") {
                 const std::uint32_t objNum = startObj + i;
@@ -2222,8 +2398,8 @@ bool PdfDocument::ParseClassicXref(std::size_t offset, PdfDict& outTrailer, std:
                     XRefEntry e;
                     e.inUse = true;
                     e.compressed = false;
-                    e.offsetOrObjStm = std::strtoull(offTok.c_str(), nullptr, 10);
-                    e.genOrIndex = static_cast<std::uint32_t>(std::strtoul(genTok.c_str(), nullptr, 10));
+                    e.offsetOrObjStm = parseUInt(offTok);
+                    e.genOrIndex = static_cast<std::uint32_t>(parseUInt(genTok));
                     xref_[objNum] = e;
                 }
             } else if (flagTok == "f") {
@@ -2420,32 +2596,32 @@ bool PdfDocument::LoadObjStm(std::uint32_t objStmNum) const {
     return true;
 }
 
-PdfValue PdfDocument::LookupObject(std::uint32_t objNum) const {
+const PdfValue* PdfDocument::LookupObjectPtr(std::uint32_t objNum) const {
     auto cit = cache_.find(objNum);
-    if (cit != cache_.end()) return cit->second;
+    if (cit != cache_.end()) return &cit->second;
 
     auto it = xref_.find(objNum);
-    if (it == xref_.end() || !it->second.inUse) return {};
+    if (it == xref_.end() || !it->second.inUse) return nullptr;
 
     if (it->second.compressed) {
         const std::uint32_t stmObjNum = static_cast<std::uint32_t>(it->second.offsetOrObjStm);
         LoadObjStm(stmObjNum);
         auto cit2 = cache_.find(objNum);
-        if (cit2 != cache_.end()) return cit2->second;
+        if (cit2 != cache_.end()) return &cit2->second;
         auto sit = objStmCache_.find(stmObjNum);
         if (sit != objStmCache_.end()) {
             auto idxIt = sit->second.find(it->second.genOrIndex);
-            if (idxIt != sit->second.end()) return idxIt->second;
+            if (idxIt != sit->second.end()) return &idxIt->second;
         }
-        return {};
+        return nullptr;
     }
 
     const std::size_t off = static_cast<std::size_t>(it->second.offsetOrObjStm);
-    if (off >= data_.size()) return {};
+    if (off >= data_.size()) return nullptr;
     PdfReader r(data_.data(), data_.size(), off);
-    r.ReadToken(); // objNum
-    const std::string genTok = r.ReadToken(); // gen
-    if (r.ReadToken() != "obj") return {};
+    r.ReadTokenView(); // objNum
+    const std::string_view genTok = r.ReadTokenView(); // gen
+    if (r.ReadTokenView() != "obj") return nullptr;
     std::uint16_t genNum = 0;
     for (unsigned char ch : genTok) {
         if (ch >= '0' && ch <= '9') {
@@ -2456,17 +2632,19 @@ PdfValue PdfDocument::LookupObject(std::uint32_t objNum) const {
     if (encrypted_ && objNum != encryptRef_.obj) {
         DecryptValueTree(v, objNum, genNum, false);
     }
-    cache_[objNum] = v;
-    return v;
+    auto ins = cache_.emplace(objNum, std::move(v));
+    return &ins.first->second;
+}
+
+PdfValue PdfDocument::LookupObject(std::uint32_t objNum) const {
+    const PdfValue* ptr = LookupObjectPtr(objNum);
+    return ptr ? *ptr : PdfValue{};
 }
 
 const PdfValue* PdfDocument::Resolve(const PdfValue* v) const {
     if (!v) return nullptr;
     if (!v->IsRef()) return v;
-    auto cit = cache_.find(v->refVal.obj);
-    if (cit != cache_.end()) return &cit->second;
-    cache_[v->refVal.obj] = LookupObject(v->refVal.obj);
-    return &cache_[v->refVal.obj];
+    return LookupObjectPtr(v->refVal.obj);
 }
 
 void PdfDocument::CollectPages(
@@ -2476,14 +2654,15 @@ void PdfDocument::CollectPages(
     bool hasInheritedCrop,
     int inheritedRot,
     const PdfDict* inheritedRes,
-    std::vector<std::uint32_t>& visited,
+    std::unordered_set<std::uint32_t>& visited,
     int depth)
 {
     if (depth > 64) return;
-    if (std::find(visited.begin(), visited.end(), nodeRef.obj) != visited.end()) return;
-    visited.push_back(nodeRef.obj);
+    if (!visited.insert(nodeRef.obj).second) return;
 
-    const PdfValue nodeVal = LookupObject(nodeRef.obj);
+    const PdfValue* nodePtr = LookupObjectPtr(nodeRef.obj);
+    if (!nodePtr) return;
+    const PdfValue& nodeVal = *nodePtr;
     const PdfDict* d = nodeVal.DictPtr();
     if (!d) return;
 
@@ -2604,8 +2783,9 @@ void PdfDocument::CollectPages(
 
 std::vector<std::uint8_t> PdfDocument::GetPageContentBytes(std::size_t pageIndex0) const {
     if (pageIndex0 >= pages_.size()) return {};
-    const PdfValue pageVal = LookupObject(pages_[pageIndex0].pageRef.obj);
-    const PdfValue* contents = pageVal.DictGet("Contents");
+    const PdfValue* pageVal = LookupObjectPtr(pages_[pageIndex0].pageRef.obj);
+    if (!pageVal) return {};
+    const PdfValue* contents = pageVal->DictGet("Contents");
     if (!contents) return {};
 
     std::vector<PdfRef> refs;
@@ -2620,12 +2800,23 @@ std::vector<std::uint8_t> PdfDocument::GetPageContentBytes(std::size_t pageIndex
         for (const auto& item : contents->arrayVal) if (item.IsRef()) refs.push_back(item.refVal);
     }
 
+    if (refs.size() == 1u) {
+        const PdfValue* stm = LookupObjectPtr(refs[0].obj);
+        if (stm && stm->IsStream()) {
+            std::vector<std::uint8_t> dec;
+            if (DecompressStream(*stm->streamVal, dec)) {
+                return dec;
+            }
+        }
+        return {};
+    }
+
     std::vector<std::uint8_t> combined;
     for (const auto& rf : refs) {
-        const PdfValue stm = LookupObject(rf.obj);
-        if (stm.IsStream()) {
+        const PdfValue* stm = LookupObjectPtr(rf.obj);
+        if (stm && stm->IsStream()) {
             std::vector<std::uint8_t> dec;
-            if (DecompressStream(*stm.streamVal, dec)) {
+            if (DecompressStream(*stm->streamVal, dec)) {
                 combined.insert(combined.end(), dec.begin(), dec.end());
                 combined.push_back('\n');
             }
