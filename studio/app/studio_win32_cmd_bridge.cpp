@@ -31,6 +31,36 @@ void PostUiJobCallback(HWND hwnd, std::function<void()> fn) {
         delete payload;
     }
 }
+
+// Ejecuta un comando del registro único con el mismo código que usan MCP y los agentes. La ventana
+// y el registro comparten documento, pila de deshacer, cámara, página activa y búsqueda
+// (st->doc, st->cmdStack, st->camera... son referencias a la sesión), así que el efecto se ve en
+// pantalla. Devuelve false si el id no está en el registro.
+bool RunSharedRegistryCommand(StudioAppState* st, WORD id) {
+    const auto* desc = st->parity.Comandos().BuscarPorLegacyId(id);
+    if (!desc) return false;
+    SyncGuiToParity(st);
+    const auto actor = CuadernU::Core::IdentidadAgente::UsuarioLocal(true);
+    CuadernU::Core::ContextoComando ctx{ st->parity.Sesion(), &st->parity.Ajustes(), actor };
+    const auto res = st->parity.Comandos().Ejecutar(desc->id, ctx, nlohmann::json::object());
+    SyncParityToGui(st);
+    if (res.requiereInterfaz) {
+        // Que no dañe ni mienta: si el comando necesita algo que esta ventana todavía no ofrece, se dice.
+        st->statusBannerUtf8 = "\xC2\xAB" + desc->nombreEs + "\xC2\xBB todav\xC3\xAD""a no funciona en esta ventana.";
+    } else if (!res.mensaje.empty()) {
+        st->statusBannerUtf8 = res.mensaje;
+    }
+    return true;
+}
+
+// Lleva la vista al principio de una página sin cambiar el zoom (modo páginas).
+void ScrollToPageKeepingZoom(StudioAppState* st, std::size_t pageIdx) {
+    if (st->doc.Mode() != DocumentMode::PaginatedPdf || st->doc.Pages().empty()) return;
+    const std::size_t idx = (std::min)(pageIdx, st->doc.Pages().size() - 1u);
+    if (const auto* pl = st->doc.Layout().PlacementAt(idx)) {
+        st->camera.panY = pl->topWorld - 16.0;
+    }
+}
 } // namespace
 
 void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
@@ -1034,6 +1064,100 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
         LayoutMainChildren(st);
         if (st->searchVisible && st->hwndSearchEdit) SetFocus(st->hwndSearchEdit);
         break;
+
+    // Casos que se perdieron al separar main_studio.cpp en la Fase 1 (commit 54e1a94): desde entonces
+    // Deshacer, Rehacer, Zoom, páginas, papel, insertar imagen y buscar no hacían nada en la ventana.
+    case CMD_UNDO:
+    case CMD_REDO:
+    case CMD_ROTATE_PAGE:
+    case CMD_DEL_PAGE:
+    case CMD_PAPER_NEXT:
+        if (IsDocumentLockedForEdit(st) && id != CMD_UNDO && id != CMD_REDO) break;
+        RunSharedRegistryCommand(st, id);
+        break;
+    case CMD_ADD_PAGE:
+    case CMD_PAGE_UP:
+    case CMD_PAGE_DOWN:
+        if (id == CMD_ADD_PAGE && IsDocumentLockedForEdit(st)) break;
+        if (RunSharedRegistryCommand(st, id)) ScrollToPageKeepingZoom(st, st->activePageIndex);
+        break;
+    case CMD_ZOOM_IN:
+    case CMD_ZOOM_OUT:
+    case CMD_ZOOM_RESET: {
+        // En la ventana el zoom se hace alrededor del centro de la vista, no del origen del mundo.
+        RECT rc{};
+        GetClientRect(st->hwndViewport, &rc);
+        const double cx = (rc.right - rc.left) * 0.5;
+        const double cy = (rc.bottom - rc.top) * 0.5;
+        const double factor = (id == CMD_ZOOM_IN) ? 1.18
+            : (id == CMD_ZOOM_OUT) ? (1.0 / 1.18)
+            : (1.0 / (std::max)(0.01, st->camera.zoom));
+        st->camera.ZoomByFactorAtAnchor(cx, cy, factor);
+        char zoomTxt[32]{};
+        std::snprintf(zoomTxt, sizeof(zoomTxt), "Zoom %.0f %%", st->camera.zoom * 100.0);
+        st->statusBannerUtf8 = zoomTxt;
+        break;
+    }
+    case CMD_INSERT_IMAGE: {
+        if (IsDocumentLockedForEdit(st)) break;
+        double x = 80.0, y = 80.0;
+        NextCardPlacement(st, x, y);
+        if (GuiDialogs::RunMultiFormatImageImport(st->hwndMain, st->doc, st->cmdStack, CurrentTarget(st), x, y, st->statusBannerUtf8)) {
+            AppendWalMutation(st, "add_image");
+        }
+        break;
+    }
+    case CMD_SEARCH_NEXT: {
+        wchar_t qbuf[256]{};
+        if (st->hwndSearchEdit) GetWindowTextW(st->hwndSearchEdit, qbuf, 256);
+        const std::string qUtf8 = WideToUtf8(qbuf);
+        if (qUtf8.empty()) {
+            st->searchMatches.clear();
+            st->lastSearchQueryUtf8.clear();
+            st->statusBannerUtf8 = "Escribe qu\xC3\xA9 buscar.";
+            break;
+        }
+        const bool isNewQuery = (qUtf8 != st->lastSearchQueryUtf8 || st->searchMatches.empty());
+        if (isNewQuery) {
+            st->searchMatches = st->doc.SearchText(qUtf8, false, true);
+            st->lastSearchQueryUtf8 = qUtf8;
+            st->activeSearchIdx = 0;
+        }
+        if (st->searchMatches.empty()) {
+            st->statusBannerUtf8 = "Sin resultados para: " + qUtf8;
+            break;
+        }
+        if (!isNewQuery) {
+            st->activeSearchIdx = (st->activeSearchIdx + 1) % st->searchMatches.size();
+        }
+        const auto& m = st->searchMatches[st->activeSearchIdx];
+        if (m.onCanvas) {
+            if (st->doc.Mode() != DocumentMode::InfiniteCanvas) {
+                st->doc.SetMode(DocumentMode::InfiniteCanvas);
+                LayoutMainChildren(st);
+            }
+            if (m.objectId != 0) {
+                st->selectedObjectId = m.objectId;
+                st->selectedIsCanvas = true;
+            }
+            CenterCameraOnWorldRect(st, m.worldBox);
+        } else {
+            if (st->doc.Mode() != DocumentMode::PaginatedPdf) {
+                st->doc.SetMode(DocumentMode::PaginatedPdf);
+                LayoutMainChildren(st);
+            }
+            if (m.objectId != 0) {
+                st->selectedObjectId = m.objectId;
+                st->selectedIsCanvas = false;
+                st->selectedPageIndex = m.pageIndex;
+            }
+            CenterCameraOnPage(st, m.pageIndex);
+        }
+        st->statusBannerUtf8 = "Coincidencia " + std::to_string(st->activeSearchIdx + 1) + "/" +
+            std::to_string(st->searchMatches.size()) + " (" +
+            (m.onCanvas ? std::string("Lienzo infinito") : ("P\xC3\xA1g. " + std::to_string(m.pageIndex + 1))) + ")";
+        break;
+    }
     case CMD_TOGGLE_APPEARANCE:
         st->appearancePopoverOpen = !st->appearancePopoverOpen;
         break;
@@ -4395,6 +4519,13 @@ void ExecuteToolbarCommand(StudioAppState* st, WORD id) {
         st->statusBannerUtf8 = "Enlace convertido en tarjeta interactiva: " + ExtractUrlDomainUtf8(url);
         break;
     }
+    default:
+        // Red de seguridad: un comando sin caso propio en la ventana ya no se queda callado. Se ejecuta
+        // en el registro único; si allí tampoco puede, el aviso lo dice.
+        if (!RunSharedRegistryCommand(st, id)) {
+            st->statusBannerUtf8 = "Comando " + std::to_string(id) + " sin funci\xC3\xB3n en esta ventana.";
+        }
+        break;
     }
     UpdateWindowTitle(st);
     InvalidateViews(st);

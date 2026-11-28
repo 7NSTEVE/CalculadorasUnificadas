@@ -536,6 +536,16 @@ add_dependencies(McpRoundTripTest CuadernU)
 add_test(NAME McpRoundTripTest COMMAND McpRoundTripTest "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:CuadernU>")
 set_tests_properties(McpRoundTripTest PROPERTIES ENVIRONMENT "MUTATION_MASK=0")
 
+# Órdenes básicas de la ventana real, de punta a punta (Deshacer, Rehacer, Zoom, páginas y papel).
+add_executable(WindowCommandsTest tests/window_commands_test.cpp)
+target_compile_definitions(WindowCommandsTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(WindowCommandsTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(WindowCommandsTest PRIVATE CuadernuAppCore CuadernuMcp DocumentCore CuadernuTecIntegration tinta_nucleo gdiplus dwmapi)
+add_dependencies(WindowCommandsTest CuadernU)
+add_test(NAME WindowCommandsTest COMMAND WindowCommandsTest "$<TARGET_FILE:CuadernU>" "${CMAKE_CURRENT_BINARY_DIR}/prueba_ventana_ordenes")
+
 add_executable(PermissionNegativeTest tests/permission_negative_test.cpp)
 target_compile_definitions(PermissionNegativeTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
 if(MSVC)
