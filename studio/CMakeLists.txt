@@ -641,6 +641,30 @@ endif()
 target_link_libraries(Vitral3DPhysicsAndPlotsTest PRIVATE DocumentCore tinta_nucleo)
 add_test(NAME Vitral3DPhysicsAndPlotsTest COMMAND Vitral3DPhysicsAndPlotsTest)
 
+# Fase 5: Rediseño completo sobre motor Vitral UI + Windows UI Automation (UIA) + auditoria de diseño
+add_library(CuadernuVitralUi STATIC
+    engine/ui/vitral_ui_kit.cpp
+    engine/ui/vitral_uia_provider.cpp
+)
+target_compile_definitions(CuadernuVitralUi PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(CuadernuVitralUi PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(CuadernuVitralUi PUBLIC
+    CuadernuAppCore
+    DocumentCore
+    CuadernuTecIntegration
+    uiautomationcore
+)
+
+add_executable(UiaParityAndVitralDesignTest tests/uia_parity_and_vitral_design_test.cpp)
+target_compile_definitions(UiaParityAndVitralDesignTest PRIVATE _UNICODE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN DOC_STUDIO_HAS_ACADEMIC=1)
+if(MSVC)
+    target_compile_options(UiaParityAndVitralDesignTest PRIVATE /W4 /utf-8 /EHsc)
+endif()
+target_link_libraries(UiaParityAndVitralDesignTest PRIVATE CuadernuVitralUi CuadernuAppCore DocumentCore CuadernuTecIntegration tinta_nucleo uiautomationcore)
+add_test(NAME UiaParityAndVitralDesignTest COMMAND UiaParityAndVitralDesignTest)
+
 
 
 
