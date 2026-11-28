@@ -1,0 +1,12 @@
+#!/bin/sh
+# Mensajes de commit honestos (AGENTS.md, reglas 17 y 19):
+# - si el commit toca código, el mensaje dice qué se verificó y qué no;
+# - nadie anuncia fases completas ni cifras de la matriz (lo hace el dueño);
+# - cambiar reglas, controles o el estado de la matriz exige la autorización del dueño.
+PYTHON_BIN="python"
+if [ -x "/d/DevTools/Python311/python.exe" ]; then
+  PYTHON_BIN="/d/DevTools/Python311/python.exe"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+fi
+"$PYTHON_BIN" tools/check_workspace_hygiene.py --commit-msg "$1"

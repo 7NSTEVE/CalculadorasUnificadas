@@ -1,0 +1,109 @@
+# Deuda de la regla 13 de AGENTS.md: valores por defecto con contenido que ya existían.
+# Generado desde HEAD con --generar-base-valores. Esta lista solo puede achicarse.
+# Formato: cantidad<TAB>archivo|argumento|valor
+1	studio/app_core/agent_parity_bridge.cpp|etiqueta|Respaldo manual
+1	studio/app_core/agent_parity_bridge.cpp|nombre|Agente externo
+8	studio/app_core/command_headless_handlers.cpp|<imagen sintetica>|
+1	studio/app_core/command_headless_handlers.cpp|comentario|Revision de pagina
+1	studio/app_core/command_headless_handlers.cpp|entrada|2*x + y = 5; x - y = 1
+1	studio/app_core/command_headless_handlers.cpp|escala|1:1
+1	studio/app_core/command_headless_handlers.cpp|etiqueta|Marcador de clase
+1	studio/app_core/command_headless_handlers.cpp|etiqueta|Referencia cruzada
+1	studio/app_core/command_headless_handlers.cpp|expresion|2*x + 3 = 11
+1	studio/app_core/command_headless_handlers.cpp|expresion|3 bar + 100 kPa | kPa
+1	studio/app_core/command_headless_handlers.cpp|expresion|4.7 * 2
+1	studio/app_core/command_headless_handlers.cpp|expresion|E = 0.5 * 4 * 9
+1	studio/app_core/command_headless_handlers.cpp|expresion|a^2 + b^2 = c^2
+1	studio/app_core/command_headless_handlers.cpp|expresion|sin(30) + cos(60)
+1	studio/app_core/command_headless_handlers.cpp|expresion|sin(x)*cos(y)
+1	studio/app_core/command_headless_handlers.cpp|expresion|x^2 - 5*x + 6 = 0
+1	studio/app_core/command_headless_handlers.cpp|fasores|V = 120 @ 0 V; I = 4 @ -36.87 A
+1	studio/app_core/command_headless_handlers.cpp|html|<p>Contenido incrustado</p>
+1	studio/app_core/command_headless_handlers.cpp|mime|text/plain
+2	studio/app_core/command_headless_handlers.cpp|modelo|fx-991CW
+1	studio/app_core/command_headless_handlers.cpp|netlist|V1 1 0 10\nR1 1 2 1k\nC1 2 0 1u
+1	studio/app_core/command_headless_handlers.cpp|netlist|V1 1 0 12\nR1 1 2 1k\nR2 2 0 1k
+1	studio/app_core/command_headless_handlers.cpp|netlist|V1 1 0 12\nR1 1 2 1k\nR2 2 0 2k
+2	studio/app_core/command_headless_handlers.cpp|netlist|V1 1 0 1\nR1 1 2 1k\nC1 2 0 1u
+1	studio/app_core/command_headless_handlers.cpp|paso_anterior|2*x + 4 = 10
+1	studio/app_core/command_headless_handlers.cpp|paso_siguiente|2*x = 6
+1	studio/app_core/command_headless_handlers.cpp|pregunta|Segunda ley de Newton
+1	studio/app_core/command_headless_handlers.cpp|problema|2*x + 4 = 10
+1	studio/app_core/command_headless_handlers.cpp|problema|Segunda ley de Newton
+1	studio/app_core/command_headless_handlers.cpp|razon|Documento verificado
+1	studio/app_core/command_headless_handlers.cpp|reaccion|Fe2O3 + CO -> Fe + CO2
+1	studio/app_core/command_headless_handlers.cpp|referencia|0123456789abcdef0123456789abcdef
+1	studio/app_core/command_headless_handlers.cpp|respuesta|F = m * a
+1	studio/app_core/command_headless_handlers.cpp|sync_id|bloque_1
+1	studio/app_core/command_headless_handlers.cpp|teclas|4.7 [x] 2 [=]
+1	studio/app_core/command_headless_handlers.cpp|texto|Bloque sincronizado
+1	studio/app_core/command_headless_handlers.cpp|texto|Hola CuadernU
+1	studio/app_core/command_headless_handlers.cpp|texto|Nota manuscrita
+1	studio/app_core/command_headless_handlers.cpp|titulo|Bloque incrustado
+1	studio/app_core/command_headless_handlers.cpp|titulo|Copia impresa
+1	studio/app_core/command_headless_handlers.cpp|titulo|Nota Markdown
+1	studio/app_core/command_headless_handlers.cpp|titulo|Nota desde plantilla
+1	studio/app_core/command_headless_handlers.cpp|titulo|Nuevo registro
+1	studio/app_core/command_headless_handlers.cpp|url|https://example.org
+1	studio/app_core/command_headless_handlers.cpp|url|https://example.org/apunte
+1	studio/app_core/command_registry.cpp|codigo|// Bloque de codigo\nint main() { return 0; }
+1	studio/app_core/command_registry.cpp|cuaderno|Fisica General III
+1	studio/app_core/command_registry.cpp|cuerpo|Aviso academico
+2	studio/app_core/command_registry.cpp|curso|FI2103
+1	studio/app_core/command_registry.cpp|etiqueta|#curso
+1	studio/app_core/command_registry.cpp|expresion|120 km/h | m/s
+1	studio/app_core/command_registry.cpp|expresion|F = 10 * 9.81
+1	studio/app_core/command_registry.cpp|expresion|sin(x)
+1	studio/app_core/command_registry.cpp|expresion|sin(x)*cos(y)
+1	studio/app_core/command_registry.cpp|fecha|2026-11-28
+1	studio/app_core/command_registry.cpp|fecha|2026-12-05
+1	studio/app_core/command_registry.cpp|fecha|Nota diaria
+1	studio/app_core/command_registry.cpp|hora|08:00
+1	studio/app_core/command_registry.cpp|minterminos|1,3,5,7
+1	studio/app_core/command_registry.cpp|modelo|fx-991CW
+1	studio/app_core/command_registry.cpp|netlist|V1 1 0 12\nR1 1 2 1000\nR2 2 0 1000
+1	studio/app_core/command_registry.cpp|objetivo|Paso ejecutado por agente autonomo
+1	studio/app_core/command_registry.cpp|secuencia|2 + 3 EXE
+1	studio/app_core/command_registry.cpp|texto|Contenido creado por IA (capa de sugerencia)
+1	studio/app_core/command_registry.cpp|texto|Nota adhesiva
+1	studio/app_core/command_registry.cpp|texto|Nota de texto
+1	studio/app_core/command_registry.cpp|titulo|Cuaderno sin titulo
+1	studio/app_core/command_registry.cpp|titulo|Examen parcial
+1	studio/app_core/command_registry.cpp|titulo|FI2103 Material sincronizado
+1	studio/app_core/command_registry.cpp|titulo|Tabla de datos
+1	studio/app_core/command_registry.cpp|url|https://youtu.be/dQw4w9WgXcQ?t=15
+1	studio/mcp/mcp_tools_academic_ai.cpp|display_name|Cuaderno CuadernU
+1	studio/mcp/mcp_tools_academic_ai.cpp|folder_name|Nueva Carpeta
+1	studio/mcp/mcp_tools_academic_ai.cpp|mime_type|text/markdown
+1	studio/mcp/mcp_tools_academic_ai.cpp|style|apa7
+1	studio/mcp/mcp_tools_academic_ai.cpp|year|2026
+1	studio/mcp/mcp_tools_document.cpp|caption|Pregunta de repaso
+1	studio/mcp/mcp_tools_document.cpp|font_family|Segoe UI
+1	studio/mcp/mcp_tools_document.cpp|label|MCP Snapshot
+1	studio/mcp/mcp_tools_document.cpp|mime_type|application/octet-stream
+1	studio/mcp/mcp_tools_document.cpp|name|Nueva capa
+1	studio/mcp/mcp_tools_document.cpp|text|Concepto oculto
+1	studio/mcp/mcp_tools_document.cpp|text|Nota adhesiva
+1	studio/mcp/mcp_tools_document.cpp|title|Componente HTML5
+1	studio/mcp/mcp_tools_document.cpp|title|Sin titulo
+1	studio/mcp/mcp_tools_interop_stem.cpp|aspect|16:9
+4	studio/mcp/mcp_tools_interop_stem.cpp|author|Agente IA
+1	studio/mcp/mcp_tools_interop_stem.cpp|caption|Circuito MNA
+1	studio/mcp/mcp_tools_interop_stem.cpp|expression|sin(30)+2^3
+1	studio/mcp/mcp_tools_interop_stem.cpp|expr|sin(30)+2
+2	studio/mcp/mcp_tools_interop_stem.cpp|expr|sin(x)
+1	studio/mcp/mcp_tools_interop_stem.cpp|expr|sin(x)*cos(y)
+1	studio/mcp/mcp_tools_interop_stem.cpp|expr|x = 2 + 2
+1	studio/mcp/mcp_tools_interop_stem.cpp|label|Referencia PDF
+4	studio/mcp/mcp_tools_interop_stem.cpp|model|fx-991CW
+1	studio/mcp/mcp_tools_interop_stem.cpp|scale_ratio|1:1
+1	studio/mcp/mcp_tools_interop_stem.cpp|title|Notion Page
+1	studio/mcp/mcp_tools_knowledge.cpp|date_iso|2026-11-26
+1	studio/mcp/mcp_tools_knowledge.cpp|form_id|form_1
+1	studio/mcp/mcp_tools_knowledge.cpp|name|Carpeta Inteligente
+1	studio/mcp/mcp_tools_knowledge.cpp|rule_id|rule_1
+1	studio/mcp/mcp_tools_knowledge.cpp|template_content|# {{title}}\n\nFecha: {{date}}\n
+1	studio/mcp/mcp_tools_knowledge.cpp|template_id|tpl_1
+1	studio/mcp/mcp_tools_knowledge.cpp|title|Cuaderno Combinado
+1	studio/mcp/mcp_tools_knowledge.cpp|title|Nuevo Cuaderno
+1	studio/mcp/mcp_tools_knowledge.cpp|view_id|view_1
