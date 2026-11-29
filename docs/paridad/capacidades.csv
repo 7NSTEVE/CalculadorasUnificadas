@@ -1,0 +1,259 @@
+capacidad_id,dominio,nombre,on,gn,nt,ids_matriz,nueva
+S01-01,INK,Pluma estilográfica sensible a presión e inclinación,1,1,1,GN-INK-011 NT-INK-013 MS-INK-014 MS-INK-015 NF-INK-015 NF-INK-016 NF-INK-018 FX-INK-013 ON-INK-017 NS-INK-021 AP-INK-017,0
+S01-02,INK,Nitidez de punta ajustable (0–100 %) en la pluma estilográfica,0,1,0,,1
+S01-03,INK,Bolígrafo digital de trazo uniforme,1,1,1,GN-INK-012 NF-INK-017 ON-INK-018 NS-INK-020,0
+S01-04,INK,Pincel artístico y estilos adicionales de pluma,0,1,0,NS-INK-022,0
+S01-05,INK,Lápiz con textura de grafito y sombreado por inclinación,1,1,1,NT-INK-014,0
+S01-06,INK,Pluma de caligrafía de punta biselada,0,0,1,NT-INK-015,0
+S01-07,INK,"Estilos de trazo discontinuo y punteado en plumas, resaltadores y figuras",0,1,1,,1
+S01-08,INK,"Efectos especiales de tinta (arcoíris, galaxia y metálicos)",1,0,0,,1
+S01-09,INK,"Resaltador translúcido, recto automático y detrás de la tinta",1,1,1,GN-INK-015 NT-INK-016 NF-INK-019 FX-INK-016 ON-INK-020 NS-INK-023 AP-INK-019,0
+S01-10,INK,Preajustes de grosor y variación dinámica de trazo,1,1,1,GN-INK-013 NT-INK-025 NF-INK-021 ON-INK-019 NS-INK-024 AP-INK-018,0
+S01-11,INK,Curva de presión y sensibilidad del lápiz ajustable,0,1,1,,1
+S01-12,INK,Estabilización del trazo ajustable (0–100 %),0,1,0,,1
+S01-13,INK,"Paletas de color propias, cuentagotas y selector HEX/RGB",1,1,1,GN-INK-014 NT-INK-023 NF-INK-022 NS-INK-025 NS-INK-026,0
+S01-14,INK,"Plumas favoritas guardadas (herramienta, color y grosor)",1,1,1,FX-INK-015,0
+S01-15,INK,Puntero láser (punto y trazo temporal que se desvanece),1,1,1,NT-INK-022 FX-INK-020,0
+S01-16,INK,"Cinta opaca de memorización y enmascaramiento para estudio (12 tamaños, revelar/cubrir todo)",0,1,1,NT-INK-021 FX-INK-023,0
+S02-01,INK,Borrador por trazo completo y por área/precisión con tamaños,1,1,1,GN-INK-016 NT-INK-017 MS-INK-016 NF-INK-023 FX-INK-017 ON-INK-021 NS-INK-029,0
+S02-02,INK,Borrador selectivo (borrar solo resaltador o solo tinta),0,1,0,,1
+S02-03,INK,Volver automáticamente a la herramienta anterior tras borrar,0,1,1,,1
+S02-04,INK,"Deshacer y rehacer ilimitados en lienzo, capas y objetos",1,1,1,NF-INK-029 NF-INK-030,0
+S02-05,INK,Lazo de selección libre y rectangular accesibles a la vez en la barra,1,1,1,GN-INK-018 NT-INK-018 MS-INK-017 NF-INK-026 FX-INK-018 ON-INK-022 NS-INK-030,0
+S02-06,INK,"Filtro del lazo por tipo de objeto (tinta, imágenes, texto, figuras o comentarios)",0,1,0,,1
+S02-07,INK,"Mover, escalar y rotar varios objetos seleccionados a la vez",1,1,1,GN-INK-019 MS-INK-024 NF-INK-027 NF-INK-028,0
+S02-08,INK,Recolorear y cambiar el grosor de trazos seleccionados,1,1,1,MS-INK-018,0
+S02-09,INK,"Cortar, copiar, duplicar, guardar como elemento y capturar la selección como imagen",1,1,1,NT-INK-026,0
+S02-10,EDIT,Insertar o cerrar espacio vertical y horizontal empujando el contenido,1,0,0,,1
+S02-11,EDIT,Agrupar/desagrupar objetos y orden de apilamiento (traer al frente / enviar al fondo),1,1,1,,1
+S02-12,EDIT,"Guías dinámicas de alineación, distribución uniforme e imán a la cuadrícula",0,1,0,,1
+S03-01,INK,Enderezar formas al mantener el trazo con pausa real,1,1,1,GN-INK-025 MS-INK-023 NF-INK-025 FX-INK-019 ON-INK-024 NS-INK-032,0
+S03-02,EDIT,"Líneas, flechas y figuras geométricas con vértices editables",1,1,1,NS-INK-033 GN-EDIT-028 NT-EDIT-032 NF-EDIT-033 NS-EDIT-046,0
+S03-03,EDIT,Formas cerradas con relleno y color de relleno independiente,0,1,1,,1
+S03-04,EDIT,Conectores inteligentes que siguen a las figuras al moverlas,0,1,0,,1
+S03-05,EDIT,Ejes coordenados 2D (primer cuadrante y cuatro cuadrantes) acoplables a cuadrícula,1,0,0,,1
+S03-06,INK,Regla graduada arrastrable y rotatoria con indicador de ángulo,1,1,1,NT-INK-020,0
+S03-07,INK,"Transportador, escuadra y compás interactivos",1,0,0,,1
+S04-01,INK,Rechazo de palma real y modo «solo el lápiz escribe»,1,1,1,,1
+S04-02,INK,"Pellizcar para zoom, paneo con dos dedos / herramienta Mano y escritura táctil opcional",1,1,1,ON-INK-026 AP-INK-016,0
+S04-03,UI,Toque con 2 dedos para deshacer y con 3 dedos para rehacer,0,1,1,,1
+S04-04,INK,Gestos de tinta con el lápiz (tachar para borrar y rodear para seleccionar),0,1,0,GN-INK-017 FX-INK-025 AP-INK-026,0
+S04-05,INK,"Doble toque, presión lateral y botón del lápiz activo",1,1,1,NF-INK-024 MS-UI-090,0
+S04-06,INK,Cursor de vista previa con color y grosor al acercar el lápiz (hover),1,1,0,,1
+S04-07,INK,Respuesta háptica al escribir y acoplar formas en lápices compatibles,1,1,0,,1
+S04-08,UI,Modo zurdo y selector de postura de mano,0,1,1,,1
+S04-09,INK,"Conmutación fluida entre teclado, selección y lápiz",1,1,1,ON-INK-028 ON-UI-109,0
+S04-10,INK,Ventana de zoom para caligrafía con avance automático,1,1,1,GN-INK-024 NT-INK-019 NS-INK-031,0
+S04-11,INK,Escritura nativa con lápiz del iPad a baja latencia,1,1,1,NT-INK-027 NF-INK-020 NS-INK-036 AP-INK-015 GN-UI-092 NF-UI-064 AP-UI-096,0
+S05-01,INK,Conversión de manuscrito a texto mecanografiado (ES/EN),1,1,1,GN-INK-020 NT-INK-028 MS-INK-019 ON-INK-023 ON-INK-030 AP-INK-021 NT-EDIT-035 MS-EDIT-032 NS-EDIT-038,0
+S05-02,ORG,Indexación de manuscrito en segundo plano para búsqueda inmediata,1,1,1,ON-ORG-012 NS-ORG-017,0
+S05-03,INK,Corrección ortográfica manuscrita no destructiva (sugerir sin borrar tu letra),0,1,0,GN-INK-021,0
+S05-04,INK,Autocompletado predictivo de palabras manuscritas,0,1,0,,1
+S05-05,INK,Reestilizar y limpiar la caligrafía conservando el estilo propio (Restyle),0,1,0,GN-INK-023 AP-INK-022 AP-INK-023,0
+S05-06,INK,Reflujo de palabras manuscritas al cambiar el ancho de caja o página,0,1,0,GN-INK-022,0
+S05-07,INK,Selección inteligente de palabras manuscritas como si fueran texto,0,1,0,AP-INK-020,0
+S05-08,MATH,Conversión de tinta manuscrita a ecuación estructurada,1,1,1,ON-INK-025 NT-EDIT-036 GN-MATH-048 GN-MATH-050 GN-MATH-053 ON-MATH-052 AP-MATH-051,0
+S05-09,INK,Conversión de diagramas dibujados a formas y conectores editables,0,1,0,MS-INK-022 MS-EDIT-028,0
+S05-10,INK,Reproducción paso a paso del orden de trazado (Ink Replay),1,0,1,,1
+S06-01,ORG,"Papeles estándar: blanco, rayado, cuadriculado, puntos, Cornell, isométrico y pentagrama",1,1,1,GN-ORG-010 NT-ORG-006 NT-ORG-007 NT-ORG-008 NF-ORG-004 NS-ORG-005,0
+S06-02,ORG,"Color de papel, pautas multicolores y espaciado configurable",1,1,1,MS-ORG-010 NS-ORG-006 FX-EDIT-059 NS-EDIT-047,0
+S06-03,ORG,Plantillas de página reutilizables e importadas desde PDF o imagen,1,1,1,GN-ORG-008 NT-ORG-005 ON-ORG-008 NO-ORG-004 NT-EDIT-038,0
+S06-04,ORG,Combinar distintas plantillas y tamaños dentro del mismo cuaderno,0,1,1,NF-ORG-005 GN-UI-093,0
+S06-05,ORG,"Tamaños de página fijos (A4, Carta, A5, personalizado) y orientación por hoja",1,1,1,MS-ORG-008 MS-ORG-009 MS-UI-087,0
+S06-06,UI,Dirección de desplazamiento vertical continua u horizontal página por página,0,1,1,FX-PDF-044 FX-UI-090,0
+S06-07,ORG,Pizarra infinita 2D (Whiteboard) con zoom libre y minimapa,0,1,0,MS-ORG-003 MS-INK-025 MS-EDIT-030 MS-UI-088 OB-UI-107,0
+S06-08,EDIT,Página con espacio libre que se expande automáticamente abajo y a la derecha,1,0,0,ON-EDIT-031 ON-INK-027 ON-UI-107 ON-UI-108,0
+S06-09,ORG,"Gestor de páginas con miniaturas con tinta, arrastrar para reordenar y mover entre secciones",1,1,1,GN-ORG-005 NT-ORG-009 MS-ORG-007 ON-ORG-006 ON-ORG-007 FX-EDIT-056 MS-PDF-038 MS-PDF-044,0
+S06-10,ORG,Filtrar miniaturas de páginas por «solo con anotaciones» o «solo con marcador»,0,1,1,,1
+S06-11,ORG,"Insertar, duplicar y eliminar páginas en cuadernos y PDF",1,1,1,GN-ORG-006 FX-EDIT-057 GN-PDF-047 MS-PDF-037 MS-PDF-039,0
+S06-12,ORG,Gesto «tirar al final para añadir página» y acción «Limpiar anotaciones de la página»,0,1,1,,1
+S06-13,ORG,Rotar páginas individuales en incrementos de 90°,0,1,1,,1
+S06-14,ORG,Encabezado automático de página con título editable y fecha/hora,1,0,0,,1
+S06-15,PDF,Fijar PDF o imagen como fondo bloqueado para anotar encima sin desplazarlo,1,1,1,NT-PDF-042 NF-EDIT-034 NF-PDF-044 NF-PDF-047 ON-PDF-051,0
+S06-16,ORG,Marcadores de páginas favoritas y vista dedicada de marcadores,1,1,1,OB-ORG-014 NS-ORG-010 NS-ORG-014 FX-PDF-041,0
+S06-17,ORG,Esquema propio del cuaderno multinivel y plegable,0,1,0,,1
+S06-18,ORG,Planificadores y agendas académicas con pestañas e hipervínculos internos,0,1,1,,1
+S06-19,ORG,Portadas personalizadas y dibujo directo sobre la portada,1,1,1,GN-ORG-002 NF-ORG-003 NS-ORG-002 NS-ORG-003 NS-ORG-004 FX-EDIT-058,0
+S07-01,EDIT,Cajas y contenedores de texto enriquecido con formato completo,1,1,1,GN-EDIT-026 NT-EDIT-029 NF-EDIT-031 FX-EDIT-048 FX-EDIT-049 ON-EDIT-032 ON-EDIT-042 NS-EDIT-037 AP-EDIT-029 AP-EDIT-039 AP-EDIT-041,0
+S07-02,EDIT,"Copiar formato (brocha de formato), subíndices, superíndices y limpiar formato",1,0,0,,1
+S07-03,EDIT,Importación de fuentes propias (.ttf / .otf) y guardar estilo predeterminado de caja de texto,1,1,1,,1
+S07-04,EDIT,"Estilos jerárquicos de títulos, subtítulos y párrafos",1,1,1,MS-ORG-011 MS-ORG-012 NO-EDIT-016 NO-EDIT-017 AP-EDIT-030 OB-EDIT-024,0
+S07-05,EDIT,"Listas con viñetas, numeradas, casillas de verificación y sangrías",1,1,1,GN-EDIT-036 MS-ORG-013 ON-EDIT-033 OB-EDIT-025 NO-EDIT-018 AP-EDIT-031,0
+S07-06,EDIT,Documentos de texto estructurados con comandos de barra inclinada (/) y secciones plegables,0,1,1,GN-EDIT-035 MS-ORG-002 MS-EDIT-027 MS-EDIT-031 MS-INK-026 AP-INK-024 OB-EDIT-033 NO-EDIT-015 NO-EDIT-022 AP-EDIT-040,0
+S07-07,EDIT,Bloques de código con resaltado de sintaxis y bloques de cita,0,1,1,OB-EDIT-026 OB-EDIT-027 NO-EDIT-020 NO-EDIT-021,0
+S07-08,EDIT,Corrector ortográfico y subrayado de errores en texto mecanografiado,1,1,1,,1
+S07-09,EDIT,"Tablas editables en la página (insertar/borrar filas, sombrear celdas, ordenar) y gráficos básicos",1,1,1,GN-EDIT-037 ON-EDIT-034 NO-EDIT-019 AP-EDIT-032,0
+S07-10,EDIT,Hoja de cálculo incrustada con vista previa viva en la página,1,0,0,,1
+S07-11,EDIT,"Imágenes incrustadas (recorte rectangular, rotación, opacidad y anotar encima con tinta anclada)",1,1,1,GN-EDIT-027 NT-EDIT-030 NT-EDIT-033 ON-INK-029 NF-EDIT-032 NF-PDF-048 ON-EDIT-035 OB-EDIT-029 NO-EDIT-023 NS-EDIT-039 NS-EDIT-040 NS-EDIT-041 AP-EDIT-033,0
+S07-12,EDIT,Recorte no destructivo a mano alzada (máscara de lazo libre) sobre imágenes,0,1,1,,1
+S07-13,EDIT,Ajuste dinámico de flujo de texto alrededor de imágenes y recortes,0,0,1,,1
+S07-14,EDIT,Escaneo de documentos y texto con cámara y corrección de perspectiva,1,1,1,NT-EDIT-037 AP-EDIT-037 AP-EDIT-038 AP-PDF-049 AP-EXT-088,0
+S07-15,EDIT,Soporte de GIF animados e imágenes enriquecidas,0,0,1,NT-EDIT-031,0
+S07-16,EDIT,"Pegatinas (stickers), fragmentos guardados y colecciones importables/exportables de elementos",0,1,1,GN-EDIT-029 FX-EDIT-054 NS-EDIT-042 NS-EDIT-044 NS-EDIT-045,0
+S07-17,EDIT,Notas adhesivas (sticky notes) sobre la página y exportables,0,1,1,GN-EDIT-030 FX-EDIT-050 FX-EDIT-051 FX-EDIT-052,0
+S07-18,EDIT,"Capas independientes: crear, ocultar, mostrar, bloquear, reordenar y elegir cuáles exportar",0,1,0,GN-EDIT-032 GN-EDIT-033 GN-EDIT-034 NF-EDIT-035 NF-EDIT-036 NF-EDIT-037 NF-EDIT-038 NF-EDIT-039 FX-EDIT-055,0
+S07-19,EDIT,Bloquear objetos individuales para evitar ediciones o desplazamientos accidentales,0,1,1,GN-EDIT-031,0
+S07-20,UI,Menú contextual flotante junto al objeto seleccionado,0,1,1,,1
+S07-21,LINK,"Hipervínculos externos e internos (a sitios web, secciones, páginas y otros cuadernos)",1,1,1,GN-LINK-061 GN-LINK-062 GN-LINK-063 GN-LINK-064 ON-ORG-015 ON-EDIT-036 ON-LINK-087 ON-LINK-088 NO-EDIT-026 AP-EDIT-035 AP-EDIT-036 AP-ORG-014,0
+S07-22,LINK,"Copiar enlace profundo a un párrafo, contenedor u objeto concreto de la página",1,0,0,,1
+S07-23,EDIT,Archivos adjuntos incrustados y lista de anexos de la nota,1,0,0,ON-EDIT-037 ON-PDF-048 OB-EDIT-030 OB-PDF-067 OB-PDF-070 NO-EDIT-024 AP-ORG-011 AP-PDF-043 AP-EXT-087,0
+S07-24,PDF,Copias impresas de documentos insertadas como páginas anotables con OCR,1,0,0,ON-EDIT-038 ON-PDF-045 ON-PDF-046 ON-PDF-047,0
+S07-25,EDIT,Recorte rápido de pantalla insertado en la nota,1,0,0,ON-EDIT-041,0
+S07-26,EDIT,"Clips de vídeo, multimedia y embebidos interactivos en la página",1,1,0,ON-EDIT-040 NO-EDIT-025 AP-EDIT-034 AP-EXT-093,0
+S07-27,MATH,Bloques de ecuaciones mecanografiadas en notación matemática 2D / LaTeX,1,1,0,MS-EDIT-029 OB-EDIT-028 AP-MATH-055,0
+S07-28,MATH,"Selector visual de símbolos matemáticos, letras griegas y operadores físicos",1,0,0,,1
+S07-29,EDIT,Insertar sello rápido de fecha y hora actual en el cursor,1,0,0,,1
+S07-30,EDIT,Pegar contenido enriquecido desde aplicaciones ofimáticas conservando estructura,1,0,0,ON-EDIT-043 ON-EDIT-044 ON-LINK-089 ON-LINK-090,0
+S07-31,EDIT,Buscar y reemplazar texto dentro de la nota abierta,1,1,1,AP-EDIT-042,0
+S08-01,ORG,Crear cuadernos y notas rápidas en blanco,1,1,1,GN-ORG-001 NT-ORG-004 MS-ORG-001 NF-ORG-001 NF-ORG-002 FX-ORG-003 ON-ORG-001 NO-ORG-001 NS-ORG-001 AP-ORG-001,0
+S08-02,ORG,Jerarquía completa: cuaderno → grupo de secciones → sección → página → subpágina,1,0,0,ON-ORG-002 ON-ORG-003 ON-ORG-004 ON-ORG-005 NO-ORG-002 NO-ORG-003 ON-UI-105,0
+S08-03,ORG,"Carpetas, subcarpetas, divisores y materias con color",1,1,1,GN-ORG-004 NT-ORG-002 MS-ORG-005 MS-ORG-006 FX-ORG-002 OB-ORG-002 NS-ORG-007 NS-ORG-008 AP-ORG-002 AP-ORG-003 AP-UI-098,0
+S08-04,ORG,Icono o símbolo personalizado por carpeta,0,1,0,,1
+S08-05,ORG,Biblioteca visual con portadas reales y miniaturas en cuadrícula o lista,0,1,1,GN-ORG-003 NT-ORG-001 NF-ORG-014 FX-ORG-001 FX-ORG-004 OB-ORG-004 OB-ORG-005 NS-ORG-011 NS-ORG-012 NS-ORG-015 NS-UI-087 AP-UI-097,0
+S08-06,ORG,"Ordenar y agrupar por nombre, fecha, tema o prioridad, y filtrar PDF frente a notas",1,1,1,NF-ORG-012 NF-ORG-013 FX-ORG-008 FX-ORG-009 FX-ORG-011 AP-ORG-013,0
+S08-07,ORG,"Favoritos, notas fijadas y documentos recientes",1,1,1,GN-ORG-007 FX-ORG-005 FX-ORG-006 NO-ORG-006 NS-ORG-019 AP-ORG-004 AP-ORG-012,0
+S08-08,ORG,"Etiquetas de tareas (Pendiente, Importante, Pregunta), etiquetas personalizadas con atajo y etiquetas anidadas",1,0,0,NF-ORG-006 NF-ORG-007 NF-ORG-008 NF-ORG-009 ON-ORG-009 ON-ORG-010 OB-ORG-008 OB-ORG-009 NS-ORG-009 AP-ORG-005 AP-ORG-006 AP-ORG-007,0
+S08-09,ORG,Panel de resumen de etiquetas (agrupar pendientes de todos los cuadernos y crear página resumen),1,0,0,,1
+S08-10,ORG,"Papelera con restauración de páginas, secciones y cuadernos",1,1,1,FX-ORG-007 OB-ORG-019,0
+S08-11,ORG,"Duplicar, mover y fusionar cuadernos completos",1,1,1,FX-ORG-012,0
+S08-12,ORG,Historial local de versiones por página con restauración,1,0,1,ON-ORG-016 ON-SYNC-077 ON-SYNC-078 NO-EDIT-030 NO-COL-064 NO-SYNC-098,0
+S08-13,UI,"Pestañas de documentos, cambiador rápido y dos notas lado a lado con arrastre entre ambas (Multi-Note / Split View)",1,1,1,NT-ORG-010 GN-UI-091 NT-UI-091 NT-UI-092 NT-UI-093 NF-UI-065 FX-PDF-029 FX-PDF-030 FX-UI-089 OB-ORG-012 OB-UI-102 OB-UI-103 OB-UI-104,0
+S08-14,SYNC,Protección por contraseña de notas individuales,0,1,1,AP-SYNC-082 AP-COL-076,0
+S08-15,SYNC,"Contraseña independiente por sección, divisor o cuaderno con bloqueo por inactividad",1,1,1,,1
+S09-01,ORG,"Búsqueda global en títulos, texto, manuscrito, PDF, OCR de imágenes y audio transcrito",1,1,1,GN-ORG-009 NT-ORG-003 FX-ORG-010 ON-ORG-011 ON-ORG-013 ON-ORG-014 OB-ORG-006 OB-ORG-007 NO-ORG-005 NO-UI-120 NS-ORG-016 NS-ORG-018 AP-ORG-010,0
+S09-02,PDF,Buscar dentro de PDF y escritura sobre PDF resaltando coincidencias,1,1,1,GN-PDF-042 GN-PDF-046 FX-PDF-043,0
+S09-03,ORG,"Filtros de búsqueda por etiqueta, propiedades, fecha y carpetas inteligentes",1,1,0,NF-ORG-010 NF-ORG-011 AP-ORG-008 AP-ORG-009 ON-LINK-091,0
+S10-01,PDF,Importar y anotar con fluidez documentos PDF multipágina pesados (hasta 1 GB),1,1,1,MS-ORG-004 GN-PDF-038 GN-PDF-039 NT-PDF-039 NT-PDF-043 MS-PDF-035 MS-PDF-036 NF-PDF-041 NF-PDF-042 FX-PDF-027 FX-INK-024 NS-EDIT-048 NS-PDF-049 NS-PDF-052 NS-PDF-056 AP-PDF-044 AP-PDF-045 AP-PDF-048 AP-PDF-050,0
+S10-02,PDF,"Importar documentos de Word, diapositivas PowerPoint y hojas Excel como páginas",1,1,1,GN-PDF-045 NT-PDF-040 NT-PDF-041 NF-PDF-043 NO-EXT-104 NS-PDF-050 NS-PDF-051,0
+S10-03,PDF,"Seleccionar, copiar y resaltar/subrayar texto real del PDF",0,1,1,NF-PDF-045 FX-PDF-033 FX-INK-026,0
+S10-04,PDF,"Navegar y editar índices (outlines), hipervínculos internos y saltos de página del PDF",0,1,1,GN-PDF-040 GN-PDF-041 FX-PDF-040 FX-PDF-042 FX-PDF-046 FX-PDF-047,0
+S10-05,PDF,Rellenar campos interactivos de formularios PDF (AcroForm),0,1,1,,1
+S10-06,PDF,Firmar formularios y documentos escaneados con tu trazo real,0,1,1,MS-PDF-045 AP-PDF-046,0
+S10-07,PDF,Censura permanente de PDF (eliminación real de texto e imágenes bajo el área censurada),0,1,0,,1
+S10-08,PDF,"Exportar PDF con o sin anotaciones, editable (/Annots), aplanado, por rango o por lote",1,1,1,GN-PDF-043 GN-PDF-044 GN-EXT-089 NT-PDF-044 NT-EXT-084 MS-PDF-040 MS-PDF-041 MS-PDF-042 MS-PDF-043 MS-EXT-078 NF-PDF-046 NF-PDF-049 NF-EXT-058 NF-EXT-059 FX-EDIT-053 FX-PDF-045 FX-EXT-080 FX-EXT-081 FX-EXT-082 FX-EXT-086 FX-EXT-087 ON-PDF-049 ON-PDF-050 NO-EXT-102 NS-PDF-053 NS-PDF-054 NS-PDF-055 NS-EXT-077 NS-EXT-079 NS-EXT-083 AP-EXT-091,0
+S10-09,PDF,Lectura de documento y cuaderno lado a lado con visor secundario y enlaces a la fuente,0,1,1,FX-PDF-028 FX-PDF-031 FX-PDF-032 FX-PDF-034 FX-PDF-035 FX-PDF-036 FX-PDF-037 FX-PDF-038 FX-PDF-039 OB-PDF-068 OB-PDF-069 OB-PDF-071 OB-PDF-072,0
+S11-01,MATH,"Reconocimiento de fracciones, potencias, sumatorias, integrales, matrices, símbolos griegos y química",1,1,1,GN-MATH-049 GN-MATH-051 MS-MATH-046 MS-MATH-047 MS-MATH-048 MS-MATH-049 MS-MATH-050 MS-MATH-051 MS-MATH-052 MS-MATH-053 MS-MATH-057 MS-MATH-058 ON-MATH-057 AP-MATH-057,0
+S11-02,MATH,"Resolver ecuaciones, reutilizar variables y explicar pasos con verificación simbólica",1,1,0,GN-MATH-052 MS-MATH-054 ON-MATH-053 ON-MATH-054 ON-MATH-055 AP-MATH-052 AP-MATH-053 AP-MATH-056 AP-MATH-058,0
+S11-03,MATH,Generar gráficas 2D interactivas a partir de ecuaciones escritas,1,1,0,ON-MATH-056 AP-MATH-054,0
+S11-04,MATH,Generar cuestionario de práctica similar a partir de la ecuación resuelta,1,0,0,,1
+S11-05,MATH,Configuración matemática de grados/radianes y precisión decimal,1,1,0,MS-MATH-055 MS-MATH-056 MS-UI-091,0
+S12-01,AUD,Grabar audio en la nota eligiendo micrófono y compresión eficiente (< 30 MB/h),1,1,1,GN-AUD-054 NT-AUD-049 NF-AUD-050 FX-AUD-060 FX-AUD-066 ON-AUD-059 OB-AUD-073 OB-AUD-075 OB-AUD-076 NO-AUD-068 NS-AUD-057 NS-AUD-059 NS-AUD-062 AP-AUD-059 AP-AUD-060 AP-AUD-064,0
+S12-02,AUD,Capturar audio del sistema (loopback) para clases virtuales y reuniones de escritorio,0,0,1,NT-AUD-058 NT-UI-097,0
+S12-03,AUD,Pausar y reanudar grabación manteniendo el reloj sincronizado con los trazos,1,1,1,FX-AUD-065,0
+S12-04,AUD,Sincronización trazo ↔ audio: tocar cualquier palabra salta al instante exacto grabado,1,1,1,GN-AUD-055 NT-AUD-050 NT-AUD-051 NT-AUD-057 NF-AUD-051 NF-AUD-052 NF-AUD-053 FX-AUD-061 FX-AUD-063 FX-AUD-064 ON-AUD-063,0
+S12-05,AUD,Animar los trazos progresivamente al ritmo de la reproducción de audio,0,1,1,FX-AUD-062,0
+S12-06,AUD,"Velocidad de reproducción 0,5–3× sin alterar el tono y saltos rápidos (±15 s)",0,1,1,,1
+S12-07,AUD,"Ecualizador de audio, realce de voz lejana de aula (Voice Boost) y reducción de ruido ambiente",0,1,1,,1
+S12-08,AUD,"Editor no destructivo de clips de audio (recortar extremos, dividir, combinar y reordenar)",0,0,1,,1
+S12-09,AUD,Gestión de múltiples grabaciones por nota y vista global de grabaciones,1,1,1,NS-ORG-013 NS-AUD-061,0
+S12-10,AUD,Transcripción en vivo y diferida con marcas de tiempo clicables e indexadas,1,1,1,GN-AUD-056 GN-AUD-057 NT-AUD-052 NT-AUD-053 NT-AUD-054 NT-AUD-056 ON-AUD-061 ON-AUD-062 ON-AUD-064 NO-AUD-069 AP-AUD-061 AP-AUD-062,0
+S12-11,AUD,Diarización e identificación de múltiples hablantes en la grabación,0,0,1,NT-AUD-055 NO-AUD-072,0
+S12-12,AUD,"Resumen automático, acta de reunión y puntos de acción desde el audio",0,1,1,GN-AUD-058 GN-AUD-059 NT-AUD-059 NT-AI-061 NT-AI-065 NO-AUD-067 NO-AUD-070 NO-AUD-071 AP-AUD-063 AP-AI-068,0
+S12-13,AUD,Vincular grabaciones y notas de reunión con eventos del calendario,0,1,1,GN-AUD-060 NO-AUD-073 NO-AUD-074 NO-EXT-111,0
+S12-14,AUD,"Importar archivos de audio externos (MP3, M4A/AAC, WAV, Opus)",1,1,1,ON-EDIT-039 ON-AUD-060 OB-AUD-074 NS-AUD-058,0
+S12-15,AUD,Dictado por voz a texto en cualquier bloque o caja de texto,1,1,0,,1
+S12-16,AUD,Lectura en voz alta y Lector Inmersivo con resaltado palabra por palabra,1,0,0,,1
+S13-01,AI,Preguntar a la nota o a todo el cuaderno con respuestas fundamentadas y citas,1,1,1,GN-AI-065 NT-AI-064 MS-AI-060 MS-AI-062 FX-AI-067 FX-AI-068 FX-AI-069 FX-AI-070 ON-AI-070 NO-AI-077 NO-AI-083 NS-AI-063 NS-AI-064,0
+S13-02,AI,"Resumir apuntes, páginas extensas y documentos PDF",1,1,1,NT-AI-060 MS-AI-059 ON-AI-065 NO-AI-079 NS-AI-065 AP-AI-067,0
+S13-03,AI,"Asistencia multimodal sobre escritura manuscrita, imágenes y audio",1,1,1,GN-AI-072 GN-AI-073 NT-AI-066,0
+S13-04,AI,"Tarjetas de estudio (flashcards) con algoritmo de repetición espaciada (texto, imagen y tinta)",0,1,1,NT-AI-063 NS-AI-066,0
+S13-05,EXT,"Importar e intercambiar mazos de estudio (Anki .apkg, CSV, TSV y conjuntos propios)",0,1,1,GN-EXT-087 GN-EXT-088,0
+S13-06,AI,"Generador de cuestionarios en modos Práctica, Memorizar y Examen simulado",0,1,1,GN-AI-066 NT-AI-062 MS-AI-061,0
+S13-07,AI,Seguimiento de minutos de estudio e indicadores de dominio (Learn),0,0,1,NT-AI-067 NT-AI-068,0
+S13-08,AI,"Redacción asistida: borradores, reescritura, corrección gramatical y traducción",1,1,0,GN-AI-067 GN-AI-068 GN-AI-069 ON-AI-068 ON-AI-069 NO-AI-080 NO-AI-081 AP-AI-066,0
+S13-09,AI,«Termina mis notas»: fusionar apuntes parciales de clase y transcripción en un apunte completo,0,0,1,,1
+S13-10,AI,"Generación de listas de tareas, planes de estudio e imágenes/diagramas con IA",1,1,0,GN-AI-070 GN-AI-071 ON-AI-066 ON-AI-067 MS-AI-063 MS-AI-064 MS-AI-065 MS-AI-066 NS-AI-068,0
+S13-11,UI,Cronómetro y temporizador de cuenta regresiva en el lienzo (Time Keeper / Pomodoro),0,1,0,,1
+S14-01,SYNC,Sincronización automática multiplataforma de cuadernos (Windows ↔ iPad),1,1,1,GN-SYNC-080 GN-SYNC-081 GN-SYNC-082 GN-SYNC-084 NT-SYNC-077 NT-SYNC-083 MS-SYNC-067 MS-SYNC-068 MS-SYNC-069 MS-SYNC-070 NF-SYNC-054 NF-SYNC-055 FX-SYNC-072 FX-SYNC-076 ON-SYNC-073 ON-SYNC-074 ON-SYNC-075 ON-SYNC-079 OB-SYNC-077 OB-SYNC-080 OB-SYNC-082 NO-SYNC-091 NO-SYNC-094 NO-SYNC-095 NS-SYNC-069 NS-SYNC-071 NS-SYNC-076 AP-SYNC-078 AP-SYNC-079 AP-SYNC-084,0
+S14-02,SYNC,Uso completo sin cuenta ni conexión y fusión sin pérdida al reconectar,1,1,1,MS-SYNC-074 NF-SYNC-056 FX-SYNC-077 FX-SYNC-079 ON-SYNC-076 OB-SYNC-081 OB-SYNC-083 OB-SYNC-084 NO-SYNC-092 NO-SYNC-093 NO-SYNC-096 OB-UI-108 AP-SYNC-081,0
+S14-03,SYNC,"Respaldo automático unilateral en nubes externas (Drive, OneDrive, Dropbox, WebDAV) y restauración",0,1,1,NT-SYNC-080 MS-SYNC-071 MS-SYNC-072 MS-SYNC-073 FX-SYNC-073 FX-SYNC-074 FX-SYNC-078 FX-EXT-083 FX-EXT-084 NT-EXT-088 NT-EXT-089 NT-EXT-090 NO-SYNC-097 NS-SYNC-072 NS-SYNC-073 NS-EXT-080 NS-EXT-082 AP-SYNC-085,0
+S14-04,SYNC,Historial de versiones en la nube y cifrado de extremo a extremo,1,1,1,NT-COL-073 NT-COL-074 NT-SYNC-081 OB-SYNC-078 OB-SYNC-079,0
+S14-05,SYNC,Desbloqueo biométrico real de notas protegidas (Windows Hello / biometría del iPad),1,1,1,AP-SYNC-083,0
+S14-06,SYNC,Visor web en la nube para enlaces compartidos y consulta desde navegador,1,1,1,NT-SYNC-082 NO-SYNC-090 AP-SYNC-080 MS-EDIT-034 MS-EXT-081,0
+S15-01,COL,Compartir cuadernos o páginas mediante enlace público o privado (lectura / edición),1,1,1,GN-COL-074 GN-COL-075 GN-COL-079 NT-COL-069 NT-COL-076 ON-COL-081 ON-COL-085 NO-COL-058 NO-COL-063 NO-COL-065 AP-COL-071 AP-COL-073 AP-EXT-092,0
+S15-02,COL,Colaboración simultánea en tiempo real con presencia y cambios por autor,1,1,1,GN-COL-076 NT-COL-070 ON-COL-083 AP-PDF-047 AP-COL-072 AP-COL-074 AP-COL-077 NO-UI-121,0
+S15-03,COL,"Seguimiento colaborativo: páginas no leídas, ediciones recientes por rango de fechas y buscar/ocultar iniciales de autor",1,0,0,,1
+S15-04,COL,"Comentarios anclados, menciones de personas e hilos resueltos",1,1,1,GN-COL-077 NT-COL-071 NT-COL-072 NO-ORG-010 NO-EDIT-029 NO-COL-061,0
+S15-05,COL,"Invitación de colaboradores y permisos granulares (lector, comentarista, editor)",1,1,0,ON-COL-082 NO-COL-059 NO-COL-060 AP-COL-075,0
+S15-06,EXT,"Compartir copia inmediata en PDF, imagen o formato nativo a otras apps",1,1,1,GN-EXT-086 MS-EXT-082 MS-EXT-083 AP-EXT-086 AP-EXT-089,0
+S15-07,EXT,"Insertar detalles y asistentes de reunión del calendario, y enviar o recibir páginas por correo",1,1,1,,1
+S15-08,COL,Modo presentación en pantalla externa (proyección limpia al público con nota de referencia privada en tu pantalla),1,1,1,NT-EDIT-034 GN-COL-078 FX-UI-094 OB-UI-113,0
+S15-09,COL,"Galería comunitaria para publicar y descargar notas, plantillas y material de estudio",0,1,1,NT-ORG-011 NT-ORG-012 NT-COL-075,0
+S15-10,COL,"Cuaderno de clase (Class Notebook): biblioteca de solo lectura, espacio común y sección por alumno",1,0,0,,1
+S16-01,EXT,"Importar cuadernos nativos .goodnotes con trazos vectoriales, páginas y fondos PDF",0,1,0,GN-EXT-085,0
+S16-02,EXT,Importar cuadernos .one y paquetes .onepkg (MS-ONESTORE) y sincronización vía Microsoft Graph,1,0,0,ON-EXT-092 ON-EXT-093 ON-EXT-094 ON-EXT-095 ON-EXT-096 ON-EXT-097 ON-EXT-099,0
+S16-03,EXT,Importar notas nativas .note / NTB de Notability con todas sus páginas y audio sincronizado,0,0,1,NT-PDF-047 NT-PDF-048 NT-EXT-085 NT-EXT-086,0
+S16-04,EXT,"Importar y migrar desde Noteshelf (.nsa), MyScript (.nebo) y Evernote (.enex)",0,0,1,MS-EXT-075 NF-EXT-060 NF-EXT-061 NS-SYNC-074 NS-SYNC-075 NS-EXT-078 NS-EXT-081,0
+S16-05,EXT,"Exportar páginas como imágenes de alta resolución (PNG, JPEG y SVG vectorial)",1,1,1,NT-PDF-045 NT-PDF-046 NT-EXT-087 MS-EXT-079 MS-EXT-080,0
+S16-06,EXT,"Importar y exportar DOCX, Markdown, HTML, CSV y texto plano conservando tinta e imágenes",1,1,0,MS-EXT-076 MS-EXT-077 OB-EXT-089 OB-EXT-098 NO-EXT-099 NO-EXT-100 NO-EXT-101 NO-EXT-103 NO-EXT-105 NO-EXT-106 NO-EXT-107,0
+S16-07,EXT,"Impresión directa en Windows e iPad con selección de páginas, escala y márgenes",1,1,1,,1
+S16-08,EXT,Impresora virtual del sistema «Enviar a CuadernU» desde cualquier aplicación,1,0,0,,1
+S16-09,EXT,Recortador web (Web Clipper) con extracción limpia de artículos y plantillas,1,0,0,NS-EDIT-043 OB-EXT-092 OB-EXT-093 OB-EXT-094 OB-EXT-095 OB-EXT-096 OB-EXT-097 OB-UI-112,0
+S16-10,EXT,Importar desde servicios de archivos y menú Compartir del sistema (Share Sheet / Abrir con),1,1,1,FX-EXT-085 AP-EXT-090,0
+S17-01,UI,"Barra de herramientas personalizable (elegir, ordenar y ubicar arriba, al lado o flotante)",1,1,1,NT-INK-024 FX-INK-021 FX-INK-022 NS-INK-028 NF-EDIT-040 GN-UI-090 NT-UI-094 NF-UI-062 NF-UI-063 NF-UI-066 NF-UI-067 FX-UI-088 NS-UI-086,0
+S17-02,UI,Mini barra flotante rápida de colores y grosores,0,1,1,NS-INK-027 NS-UI-085,0
+S17-03,UI,"Anclar ventana al borde del escritorio (notas vinculadas), múltiples ventanas simultáneas y modo siempre visible",1,1,1,,1
+S17-04,UI,Modo foco sin distracciones (ocultar barras con atajo o gesto de cuatro dedos),1,1,1,NS-INK-034 NO-UI-119 NS-UI-084 NS-UI-093 AP-UI-099,0
+S17-05,UI,Modo oscuro calibrado con inversión opcional de papel claro/oscuro,1,1,1,FX-UI-093 OB-EDIT-037 OB-UI-109,0
+S17-06,UI,"Paleta de comandos (Ctrl+K), navegación por teclado y atajos personalizables",1,1,1,OB-EDIT-034 OB-EDIT-035 FX-UI-091 FX-UI-092 ON-UI-106 OB-UI-105 OB-UI-111 NO-UI-114,0
+S17-07,UI,"Accesibilidad completa: lector de pantalla (UIA / accesibilidad iPadOS), alto contraste, tamaño del texto y reducir movimiento",1,1,1,,1
+S17-08,UI,"Verificador de accesibilidad de las páginas del cuaderno (contraste, orden de lectura y texto alternativo)",1,0,0,,1
+S17-09,UI,Recorrido de bienvenida interactivo y cuaderno de guía rápida en el primer arranque,1,1,1,,1
+S17-10,UI,Aplicaciones nativas de Windows e iPad con acceso rápido de nota flotante desde el sistema,1,1,1,AP-INK-025 GN-UI-095 MS-UI-084 MS-UI-085 MS-UI-086 NF-UI-068 ON-UI-101 ON-UI-102 NS-UI-088 NS-UI-090 NS-UI-092 AP-UI-094 AP-UI-095 AP-UI-100,0
+S18-01,SET,Ajuste de escritura: mano dominante y postura de muñeca (diestro / zurdo),0,1,1,,1
+S18-02,SET,Ajuste de escritura: modo táctil («solo el lápiz escribe» frente a «dibujar con el dedo»),1,1,1,,1
+S18-03,SET,Ajuste de escritura: nivel de sensibilidad del rechazo de palma,0,1,1,,1
+S18-04,SET,Ajuste de escritura: interruptor de sensibilidad a la presión y curva de respuesta,1,1,1,,1
+S18-05,SET,Ajuste de escritura: porcentaje de estabilización del trazo por herramienta,0,1,0,,1
+S18-06,SET,Ajuste de escritura: nitidez de punta (0–100 %) de la pluma estilográfica,0,1,0,,1
+S18-07,SET,Ajuste de escritura: acción asignada al doble toque o presión lateral del lápiz,1,1,1,,1
+S18-08,SET,Ajuste de escritura: acción asignada al botón lateral del stylus en Windows,1,0,0,,1
+S18-09,SET,"Ajuste de escritura: interruptores independientes para tachar-borrar, rodear-seleccionar y mantener-forma",0,1,0,,1
+S18-10,SET,Ajuste de escritura: resaltador recto automático y renderizado detrás de la tinta,1,1,1,,1
+S18-11,SET,Ajuste de escritura: volver automáticamente a la herramienta previa al levantar el borrador,0,1,1,,1
+S18-12,SET,"Ajuste de escritura: modo por defecto del borrador (trazo completo, parcial o solo resaltador) y diámetros",1,1,1,,1
+S18-13,SET,"Ajuste de escritura: máscara de tipos seleccionables por el lazo (tinta, texto, imágenes, figuras, comentarios)",0,1,0,,1
+S18-14,SET,"Ajuste de escritura: altura, factor de escala y margen de avance automático de la ventana de zoom",0,1,1,,1
+S18-15,SET,Ajuste de escritura: activar o desactivar el gesto «tirar al final para añadir página»,0,1,1,,1
+S18-16,SET,"Ajuste de documento: plantilla, tamaño y orientación de página por defecto en cuadernos nuevos",1,1,1,,1
+S18-17,SET,Ajuste de documento: color de papel y color/opacidad de pauta por defecto,1,1,1,,1
+S18-18,SET,Ajuste de documento: dirección de desplazamiento por defecto (vertical continuo u horizontal),0,1,1,,1
+S18-19,SET,Ajuste de documento: mostrar numeración de páginas y posición del indicador,0,1,1,,1
+S18-20,SET,Ajuste de documento: insertar título y fecha/hora automáticamente al crear página,1,0,0,,1
+S18-21,SET,Ajuste de documento: crear cuadernos nuevos con o sin portada inicial,0,1,1,,1
+S18-22,SET,"Ajuste de texto: tipografía, tamaño, interlineado y color predeterminados en cajas de texto nuevas",1,1,1,,1
+S18-23,SET,"Ajuste de interfaz: tema visual (Porcelana Claro, Grafito Oscuro o del sistema) y papel adaptable",1,1,1,,1
+S18-24,SET,Ajuste de interfaz: color de acento y densidad de espaciado,1,1,0,,1
+S18-25,SET,"Ajuste de interfaz: ubicación de la barra principal (superior, lateral, inferior o flotante)",1,1,1,,1
+S18-26,SET,Ajuste de interfaz: herramientas visibles y su orden en la barra principal,1,1,1,,1
+S18-27,SET,Ajuste de interfaz: ranuras guardadas de plumas favoritas y paletas de colores propias,1,1,1,,1
+S18-28,SET,Ajuste de interfaz: idioma de la aplicación independiente del idioma del sistema (ES/EN),1,1,1,,1
+S18-29,SET,"Ajuste de interfaz: escala tipográfica, reducir movimiento y forzar alto contraste",1,1,1,,1
+S18-30,SET,Ajuste de interfaz: reasignación personalizada de atajos de teclado con detección de conflictos,1,1,1,,1
+S18-31,SET,Ajuste de ventana: modo acoplado al borde del escritorio y mantener ventana siempre visible,1,0,0,,1
+S18-32,SET,Ajuste de audio: selección de micrófono de entrada y captura de audio del sistema,1,1,1,,1
+S18-33,SET,Ajuste de audio: calidad/tasa de bits de grabación y supresión opcional de silencios,0,1,1,,1
+S18-34,SET,Ajuste de audio: realce de voz de aula (Voice Boost) y filtro de ruido ambiente por defecto,0,1,1,,1
+S18-35,SET,Ajuste de audio: transcripción automática al grabar e idioma del modelo de voz,1,1,1,,1
+S18-36,SET,Ajuste de audio: velocidad de reproducción inicial y segundos por salto adelante/atrás,0,1,1,,1
+S18-37,SET,Ajuste de reconocimiento: idiomas activos de manuscrito e indexación automática en segundo plano,1,1,1,,1
+S18-38,SET,"Ajuste de matemáticas: modo angular (grados o radianes), cifras decimales y sugerencias automáticas",1,1,0,,1
+S18-39,SET,Ajuste de sincronización: cuenta o carpeta activa y frecuencia de sincronización,1,1,1,,1
+S18-40,SET,Ajuste de sincronización: limitar sincronización y respaldos pesados a redes Wi-Fi,0,1,1,,1
+S18-41,SET,"Ajuste de respaldo: proveedor de destino, formato (PDF / nativo / ambos) y carpetas excluidas",0,1,1,,1
+S18-42,SET,Ajuste de versiones: número máximo y antigüedad de instantáneas locales conservadas,1,0,1,,1
+S18-43,SET,Ajuste de colaboración: mostrar u ocultar iniciales de autor y resaltar cambios no leídos,1,0,0,,1
+S18-44,SET,"Ajuste de seguridad: contraseña de bloqueo, desbloqueo biométrico y minutos de autocierre por inactividad",1,1,1,,1
+S18-45,SET,"Ajuste de privacidad de IA: autorización para enviar imágenes/tinta, selección de proveedor/modelo y modo solo local",1,1,1,,1
+S18-46,SET,"Ajuste de exportación: incluir anotaciones, fondo, capas ocultas, hipervínculos, calidad de imagen y plantilla de nombre",1,1,1,,1
+S18-47,SET,"Ajuste de inicio: abrir el último cuaderno activo o la biblioteca, y vista inicial por defecto (cuadrícula / lista)",1,1,1,,1
+S19-01,ORG,"Bóveda local de archivos Markdown, notas diarias, notas con sello único y plantillas con variables",0,0,0,OB-ORG-001 OB-ORG-003 OB-ORG-010 OB-ORG-011 OB-ORG-013 OB-ORG-015 OB-ORG-016 OB-ORG-017 OB-ORG-018 OB-ORG-020 OB-UI-114,0
+S19-02,EDIT,"Editor Markdown nativo, vista de lectura, transclusión, notas laterales y fragmentos CSS",0,0,0,OB-EDIT-021 OB-EDIT-022 OB-EDIT-023 OB-EDIT-031 OB-EDIT-032 OB-EDIT-036 OB-UI-110,0
+S19-03,LINK,"Grafo de conocimiento global y local, backlinks, menciones sin enlazar y enlaces a encabezados/bloques",0,0,0,OB-LINK-038 OB-LINK-039 OB-LINK-040 OB-LINK-041 OB-LINK-042 OB-LINK-043 OB-LINK-044 OB-LINK-045 OB-LINK-046 OB-LINK-047 OB-LINK-048 OB-LINK-049 OB-LINK-050 OB-UI-106,0
+S19-04,DATA,"Bases de datos estructuradas (tabla, kanban, calendario, galería, lista, cronograma, mapa, relaciones, rollups y fórmulas)",0,0,0,OB-DATA-051 OB-DATA-052 OB-DATA-053 OB-DATA-054 OB-DATA-055 OB-DATA-056 OB-DATA-057 OB-DATA-058 OB-DATA-059 OB-DATA-060 OB-DATA-061 OB-DATA-062 OB-DATA-063 OB-DATA-064 OB-DATA-065 OB-DATA-066 NO-DATA-033 NO-DATA-034 NO-DATA-035 NO-DATA-036 NO-DATA-037 NO-DATA-038 NO-DATA-039 NO-DATA-040 NO-DATA-041 NO-DATA-042 NO-DATA-043 NO-DATA-044 NO-DATA-045 NO-DATA-046 NO-DATA-047 NO-DATA-048 NO-DATA-049 NO-DATA-050 NO-DATA-051 NO-DATA-052 NO-DATA-053 NO-DATA-054 NO-DATA-055 NO-DATA-056 NO-DATA-057 OB-EXT-090 OB-EXT-091,0
+S19-05,ORG,"Espacios de equipo, wikis colaborativas, bloques sincronizados y tableros tipo Notion",0,0,0,NO-ORG-007 NO-ORG-008 NO-ORG-009 NO-ORG-011 NO-ORG-012 NO-ORG-013 NO-ORG-014 NO-EDIT-027 NO-EDIT-028 NO-EDIT-032 NO-COL-062 NO-UI-116 NO-UI-117 NO-UI-118,0
+S19-06,AI,"Agentes personalizados, habilidades reutilizables, activadores, automatizaciones y servidor MCP",0,0,0,NO-AI-075 NO-AI-076 NO-AI-078 NO-AI-082 NO-AI-084 NO-AI-085 NO-AI-086 NO-AI-088 NO-EXT-108 NO-EXT-109 NO-EXT-112 NO-EXT-113,0
+S19-07,COL,Publicación de sitios estáticos desde bóveda (Obsidian Publish),0,0,0,OB-COL-085 OB-COL-086 OB-COL-087 OB-COL-088,0
+S19-08,EXT,Sistema de extensiones/plugins en entorno aislado (sandbox) y modo restringido,0,0,0,OB-EXT-099 OB-EXT-100 OB-EXT-101,0
+S19-09,INK,"Flujos específicos de MyScript y Flexcil (doble toque de conversión, corrección inmediata y modo gestos)",0,0,0,MS-INK-020 MS-INK-021 FX-INK-014 MS-EDIT-033,0
+S19-10,UI,"Fuera de alcance (No aplica en la matriz): Android congelado, editor web completo y licencias empresariales de terceros",0,0,0,GN-SYNC-083 GN-UI-094 NT-SYNC-078 NT-SYNC-079 NT-UI-095 NT-UI-096 NT-UI-098 MS-UI-089 NF-SYNC-057 FX-AI-071 FX-SYNC-075 FX-UI-095 FX-UI-096 ON-MATH-058 ON-AI-071 ON-AI-072 ON-SYNC-080 ON-COL-084 ON-COL-086 ON-EXT-098 ON-EXT-100 ON-UI-103 ON-UI-104 NO-EDIT-031 NO-COL-066 NO-AI-087 NO-AI-089 NO-EXT-110 NO-UI-115 NO-UI-122 NS-INK-035 NS-AUD-060 NS-AI-067 NS-SYNC-070 NS-UI-089 NS-UI-091 AP-INK-027 AP-INK-028 AP-AUD-065 AP-AI-069 AP-AI-070 AP-UI-101,0
