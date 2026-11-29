@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <regex>
 #include <sstream>
+#include <unordered_set>
 
 using json = nlohmann::json;
 
@@ -156,13 +157,26 @@ bool BlockOutlinerEngine::SetCollapsed(const std::string& blockId, bool collapse
 }
 
 std::string BlockOutlinerEngine::ResolveTranscludedText(const std::string& blockId) const {
-    for (const auto& b : blocks_) {
-        if (b.blockId == blockId) {
-            if (!b.transcludeTargetBlockId.empty() && b.transcludeTargetBlockId != blockId) {
-                return ResolveTranscludedText(b.transcludeTargetBlockId);
-            }
-            return b.contentUtf8;
+    std::unordered_set<std::string> visited;
+    std::string curId = blockId;
+    for (int depth = 0; depth < 32 && !curId.empty(); ++depth) {
+        if (!visited.insert(curId).second) {
+            // Cycle detected in block transclusion graph -> fail closed without recursion
+            return {};
         }
+        const OutlineBlock* found = nullptr;
+        for (const auto& b : blocks_) {
+            if (b.blockId == curId) {
+                found = &b;
+                break;
+            }
+        }
+        if (!found) return {};
+        if (!found->transcludeTargetBlockId.empty() && found->transcludeTargetBlockId != curId) {
+            curId = found->transcludeTargetBlockId;
+            continue;
+        }
+        return found->contentUtf8;
     }
     return {};
 }

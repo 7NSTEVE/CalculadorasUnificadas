@@ -1,9 +1,11 @@
 #include "ai_canvas_agent.hpp"
+#include "smart_script_reflow.hpp"
 #include "../math/engineering_cas.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <set>
 
 namespace DocStudio::AiCanvas {
@@ -16,29 +18,30 @@ struct ToolDefSpec {
     const char* name;
     const char* desc;
     const char* requiredProp;
+    const char* requiredPropType;
 };
 
 static constexpr ToolDefSpec kCanvasTools[] = {
-    { "dibujar_trazos",     "Dibuja trazos de tinta vectorial con presion simulada en coordenadas de pagina.", "puntos" },
-    { "dibujar_figuras",    "Dibuja figuras limpias (linea, flecha, rectangulo, elipse, conector).", "figura" },
-    { "escribir_texto",     "Inserta un cuadro de texto tipografico editable en la pagina.", "texto" },
-    { "escribir_a_mano",    "Escribe texto como trazos manuscritos vectoriales editables.", "texto" },
-    { "insertar_ecuacion",  "Inserta una ecuacion 2D verificada obligatoriamente por el motor CAS.", "expresion" },
-    { "insertar_tabla",     "Inserta una tabla editable con filas y columnas.", "filas" },
-    { "crear_base",         "Crea una base de datos estructurada con propiedades y vistas.", "nombre" },
-    { "insertar_grafica_2d","Inserta una grafica matematica 2D viva calculada por el motor.", "expresion" },
-    { "insertar_grafica_3d","Inserta una superficie o curva 3D matematica en Vitral 3D.", "expresion" },
-    { "insertar_escena_3d", "Inserta una escena parametrica de fisica 3D nativa (resorte, compuerta, etc.).", "modelo" },
-    { "insertar_modelo_3d", "Inserta un modelo glTF 2.0 / GLB animado en la pagina.", "ruta" },
-    { "marcar",             "Subraya, resalta, tacha o encierra texto u objetos existentes con tinta anclada.", "modo" },
-    { "generar_imagen",     "Inserta una imagen generada con etiqueta de origen IA.", "prompt" },
-    { "mover",              "Mueve un objeto existente a nuevas coordenadas.", "objeto_id" },
-    { "alinear",            "Alinea varios objetos seleccionados.", "alineacion" },
-    { "agrupar",            "Agrupa objetos existentes.", "objetos" },
-    { "cambiar_estilo",     "Cambia color, grosor u opacidad de objetos existentes.", "objeto_id" },
-    { "crear_tarjetas",     "Crea tarjetas de repaso SM-2 enlazadas a la pagina.", "tarjetas" },
-    { "crear_cuestionario", "Crea un cuestionario interactivo de practica.", "preguntas" },
-    { "nueva_pagina",       "Agrega una nueva pagina o seccion al cuaderno.", "titulo" }
+    { "dibujar_trazos",     "Dibuja trazos de tinta vectorial con presion en coordenadas de pagina.", "puntos", "array" },
+    { "dibujar_figuras",    "Dibuja figuras limpias (linea, flecha, rectangulo, elipse, conector).", "figura", "string" },
+    { "escribir_texto",     "Inserta un cuadro de texto tipografico editable en la pagina.", "texto", "string" },
+    { "escribir_a_mano",    "Escribe texto como trazos manuscritos vectoriales editables.", "texto", "string" },
+    { "insertar_ecuacion",  "Inserta una ecuacion 2D verificada obligatoriamente por el motor CAS.", "expresion", "string" },
+    { "insertar_tabla",     "Inserta una tabla editable con filas y columnas.", "filas", "array" },
+    { "crear_base",         "Crea una base de datos estructurada con propiedades y vistas.", "columnas", "array" },
+    { "insertar_grafica_2d","Inserta una grafica matematica 2D viva calculada por el motor.", "expresion", "string" },
+    { "insertar_grafica_3d","Inserta una superficie o curva 3D matematica en Vitral 3D.", "expresion", "string" },
+    { "insertar_escena_3d", "Inserta una escena parametrica de fisica 3D nativa (resorte, compuerta, etc.).", "modelo", "string" },
+    { "insertar_modelo_3d", "Inserta un modelo glTF 2.0 / GLB animado en la pagina.", "ruta", "string" },
+    { "marcar",             "Subraya, resalta, tacha o encierra texto u objetos existentes con tinta anclada.", "modo", "string" },
+    { "generar_imagen",     "Inserta una imagen generada con etiqueta de origen IA.", "prompt", "string" },
+    { "mover",              "Mueve un objeto existente a nuevas coordenadas.", "objeto_id", "integer" },
+    { "alinear",            "Alinea varios objetos seleccionados.", "alineacion", "string" },
+    { "agrupar",            "Agrupa objetos existentes.", "objetos", "array" },
+    { "cambiar_estilo",     "Cambia color, grosor u opacidad de objetos existentes.", "objeto_id", "integer" },
+    { "crear_tarjetas",     "Crea tarjetas de repaso SM-2 enlazadas a la pagina.", "tarjetas", "array" },
+    { "crear_cuestionario", "Crea un cuestionario interactivo de practica.", "preguntas", "array" },
+    { "nueva_pagina",       "Agrega una nueva pagina o seccion al cuaderno.", "titulo", "string" }
 };
 
 bool CoordinatesWithinPageReasonableBounds(const PageModel& pg, double x, double y) noexcept {
@@ -60,10 +63,14 @@ bool CoordinatesWithinPageReasonableBounds(const PageModel& pg, double x, double
 json AiCanvasCreator::BuildProviderToolSchemas(AiToolProviderFormat fmt) {
     json arr = json::array();
     for (const auto& t : kCanvasTools) {
+        json reqSchema = { { "type", t.requiredPropType }, { "description", "Parametro principal" } };
+        if (std::string(t.requiredPropType) == "array") {
+            reqSchema["items"] = json::object();
+        }
         const json params = {
             { "type", "object" },
             { "properties", {
-                { t.requiredProp, { { "type", "string" }, { "description", "Parametro principal" } } },
+                { t.requiredProp, std::move(reqSchema) },
                 { "x", { { "type", "number" } } },
                 { "y", { { "type", "number" } } },
                 { "ancho", { { "type", "number" } } },
@@ -174,13 +181,33 @@ StageValidationResult AiCanvasCreator::StageToolCall(
                 res.errorOrWarningUtf8 = "escribir_a_mano requiere texto no vacio.";
                 return res;
             }
-            obj.htrRecognizedTextUtf8 = txt;
-            // Generate clean readable vector baseline stroke segments scaled to text length
-            for (std::size_t i = 0; i < (std::min<std::size_t>)(txt.size() * 3u, 180u); ++i) {
-                const double px = x + static_cast<double>(i) * 4.5;
-                const double py = y + 14.0 + std::sin(static_cast<double>(i) * 1.1) * 6.0;
-                obj.inkPoints.push_back({ px, py, 0.7f, 0.0f, 0.0f, static_cast<std::uint64_t>(i * 12) });
+            const double charH = std::clamp(args.value("tamano_pt", 22.0), 10.0, 72.0);
+            auto glyphStrokes = SmartScriptReflowEngine::SynthesizeHandwritingStrokesFromText(
+                txt, x, y, charH, obj.strokeColor, obj.strokeWidth);
+            if (glyphStrokes.empty()) {
+                res.errorOrWarningUtf8 = "escribir_a_mano no contenia glifos graficables.";
+                return res;
             }
+            const std::size_t avail = (staged_.size() < kMaxObjectsPerBatch)
+                ? (kMaxObjectsPerBatch - staged_.size()) : 0u;
+            const std::size_t countToStage = (std::min)(glyphStrokes.size(), avail);
+            if (countToStage == 0u) {
+                res.errorOrWarningUtf8 = "Cuota maxima por lote alcanzada.";
+                return res;
+            }
+            for (std::size_t gi = 0; gi < countToStage; ++gi) {
+                StagedAiOperation gOp = op;
+                AnnotationObject gs = std::move(glyphStrokes[gi]);
+                gs.layerId = doc.ActiveLayerId();
+                gs.tags = obj.tags;
+                if (gi == 0) gs.htrRecognizedTextUtf8 = txt;
+                gs.RecomputeBounds();
+                gOp.previewObject = std::move(gs);
+                gOp.hasPreviewObject = true;
+                staged_.push_back(std::move(gOp));
+            }
+            res.accepted = true;
+            return res;
         } else if (toolNameUtf8 == "marcar") {
             obj.anchorObjectId = args.value("objeto_id", std::uint64_t{ 0 });
             obj.inkPoints = { { x, y, 0.8f, 0, 0, 0 }, { x + w, y, 0.8f, 0, 0, 16 } };
@@ -340,6 +367,82 @@ bool AiCanvasCreator::AcceptAllAtomic(
         if (outErr) *outErr = "No hay sugerencias pendientes en la capa Sugerencia.";
         return false;
     }
+
+    auto collectTargetIds = [](const json& args) -> std::vector<std::uint64_t> {
+        std::vector<std::uint64_t> ids;
+        if (args.contains("objeto_id") && args["objeto_id"].is_number_unsigned()) {
+            ids.push_back(args["objeto_id"].get<std::uint64_t>());
+        } else if (args.contains("objeto_id") && args["objeto_id"].is_number_integer()) {
+            const auto v = args["objeto_id"].get<std::int64_t>();
+            if (v > 0) ids.push_back(static_cast<std::uint64_t>(v));
+        }
+        if (args.contains("objetos") && args["objetos"].is_array()) {
+            for (const auto& item : args["objetos"]) {
+                if (item.is_number_unsigned()) ids.push_back(item.get<std::uint64_t>());
+                else if (item.is_number_integer() && item.get<std::int64_t>() > 0) {
+                    ids.push_back(static_cast<std::uint64_t>(item.get<std::int64_t>()));
+                }
+            }
+        }
+        return ids;
+    };
+
+    auto translateObject = [](AnnotationObject& o, double dx, double dy) {
+        o.bounds.x += dx;
+        o.bounds.y += dy;
+        o.shapeStart.x += dx;
+        o.shapeStart.y += dy;
+        o.shapeEnd.x += dx;
+        o.shapeEnd.y += dy;
+        for (auto& pt : o.inkPoints) {
+            pt.x += dx;
+            pt.y += dy;
+        }
+        if (o.kind == ObjectKind::InkStroke) o.RecomputeBounds();
+    };
+
+    auto parseHexColor = [](const std::string& hex, DocColor& outCol) -> bool {
+        if (hex.size() != 7 && hex.size() != 9) return false;
+        if (hex.front() != '#') return false;
+        char* endPtr = nullptr;
+        const unsigned long val = std::strtoul(hex.c_str() + 1, &endPtr, 16);
+        if (!endPtr || *endPtr != '\0') return false;
+        if (hex.size() == 7) {
+            outCol = DocColor::RGBA(
+                static_cast<std::uint8_t>((val >> 16) & 0xFFu),
+                static_cast<std::uint8_t>((val >> 8) & 0xFFu),
+                static_cast<std::uint8_t>(val & 0xFFu),
+                255u);
+        } else {
+            outCol = DocColor::RGBA(
+                static_cast<std::uint8_t>((val >> 24) & 0xFFu),
+                static_cast<std::uint8_t>((val >> 16) & 0xFFu),
+                static_cast<std::uint8_t>((val >> 8) & 0xFFu),
+                static_cast<std::uint8_t>(val & 0xFFu));
+        }
+        return true;
+    };
+
+    auto findTargetObjects = [&](const std::vector<std::uint64_t>& ids) -> std::vector<AnnotationObject> {
+        std::vector<AnnotationObject> found;
+        const std::vector<AnnotationObject>* pool = nullptr;
+        if (target.isCanvas) {
+            pool = &doc.CanvasObjects();
+        } else if (target.pageIndex < doc.Pages().size()) {
+            pool = &doc.Pages()[target.pageIndex].objects;
+        }
+        if (!pool) return found;
+        for (std::uint64_t id : ids) {
+            for (const auto& o : *pool) {
+                if (o.id == id) {
+                    found.push_back(o);
+                    break;
+                }
+            }
+        }
+        return found;
+    };
+
     lastCommittedObjectIds_.clear();
     cmdStack.BeginTransaction("Sugerencia IA (" + std::to_string(staged_.size()) + " acciones)");
     for (auto& op : staged_) {
@@ -351,6 +454,75 @@ bool AiCanvasCreator::AcceptAllAtomic(
             if (cmdStack.Execute(doc, std::make_unique<AddObjectCommand>(target, std::move(ins)))) {
                 lastCommittedObjectIds_.push_back(assignedId);
             }
+            continue;
+        }
+
+        if (op.toolNameUtf8 == "nueva_pagina") {
+            PageModel np{};
+            np.pageId = doc.AllocatePageId();
+            np.widthPt = 595.276;
+            np.heightPt = 841.890;
+            if (!doc.Pages().empty()) {
+                np.widthPt = doc.Pages().back().widthPt;
+                np.heightPt = doc.Pages().back().heightPt;
+                np.background = doc.Pages().back().background;
+            }
+            cmdStack.Execute(doc, std::make_unique<InsertPageCommand>(doc.Pages().size(), std::move(np)));
+            continue;
+        }
+
+        const auto ids = collectTargetIds(op.arguments);
+        auto beforeObjs = findTargetObjects(ids);
+        if (beforeObjs.empty()) continue;
+        auto afterObjs = beforeObjs;
+
+        if (op.toolNameUtf8 == "mover") {
+            const bool hasDelta = op.arguments.contains("dx") || op.arguments.contains("dy");
+            for (auto& o : afterObjs) {
+                const double dx = hasDelta ? op.arguments.value("dx", 0.0) : (op.arguments.value("x", o.bounds.x) - o.bounds.x);
+                const double dy = hasDelta ? op.arguments.value("dy", 0.0) : (op.arguments.value("y", o.bounds.y) - o.bounds.y);
+                translateObject(o, dx, dy);
+            }
+            cmdStack.Execute(doc, std::make_unique<BatchModifyObjectsCommand>(target, std::move(beforeObjs), std::move(afterObjs), "IA: mover objetos"));
+        } else if (op.toolNameUtf8 == "alinear") {
+            const std::string mode = op.arguments.value("alineacion", "izquierda");
+            double minX = afterObjs[0].bounds.x, maxX = afterObjs[0].bounds.Right();
+            double minY = afterObjs[0].bounds.y, maxY = afterObjs[0].bounds.Bottom();
+            for (const auto& o : afterObjs) {
+                minX = (std::min)(minX, o.bounds.x);
+                maxX = (std::max)(maxX, o.bounds.Right());
+                minY = (std::min)(minY, o.bounds.y);
+                maxY = (std::max)(maxY, o.bounds.Bottom());
+            }
+            for (auto& o : afterObjs) {
+                double dx = 0.0, dy = 0.0;
+                if (mode == "izquierda" || mode == "left") dx = minX - o.bounds.x;
+                else if (mode == "derecha" || mode == "right") dx = maxX - o.bounds.Right();
+                else if (mode == "arriba" || mode == "top") dy = minY - o.bounds.y;
+                else if (mode == "abajo" || mode == "bottom") dy = maxY - o.bounds.Bottom();
+                else if (mode == "centro_h" || mode == "center_h") dx = 0.5 * (minX + maxX) - (o.bounds.x + 0.5 * o.bounds.w);
+                else if (mode == "centro_v" || mode == "center_v") dy = 0.5 * (minY + maxY) - (o.bounds.y + 0.5 * o.bounds.h);
+                translateObject(o, dx, dy);
+            }
+            cmdStack.Execute(doc, std::make_unique<BatchModifyObjectsCommand>(target, std::move(beforeObjs), std::move(afterObjs), "IA: alinear objetos"));
+        } else if (op.toolNameUtf8 == "agrupar") {
+            const std::uint64_t gid = doc.AllocateObjectId();
+            for (auto& o : afterObjs) o.groupId = gid;
+            cmdStack.Execute(doc, std::make_unique<BatchModifyObjectsCommand>(target, std::move(beforeObjs), std::move(afterObjs), "IA: agrupar objetos"));
+        } else if (op.toolNameUtf8 == "cambiar_estilo") {
+            for (auto& o : afterObjs) {
+                if (op.arguments.contains("color") && op.arguments["color"].is_string()) {
+                    DocColor c{};
+                    if (parseHexColor(op.arguments["color"].get<std::string>(), c)) o.strokeColor = c;
+                }
+                if (op.arguments.contains("grosor") && op.arguments["grosor"].is_number()) {
+                    o.strokeWidth = std::clamp(op.arguments["grosor"].get<double>(), 0.5, 48.0);
+                }
+                if (op.arguments.contains("opacidad") && op.arguments["opacidad"].is_number()) {
+                    o.opacity = std::clamp(op.arguments["opacidad"].get<double>(), 0.05, 1.0);
+                }
+            }
+            cmdStack.Execute(doc, std::make_unique<BatchModifyObjectsCommand>(target, std::move(beforeObjs), std::move(afterObjs), "IA: cambiar estilo"));
         }
     }
     const bool committed = cmdStack.CommitTransaction(doc);

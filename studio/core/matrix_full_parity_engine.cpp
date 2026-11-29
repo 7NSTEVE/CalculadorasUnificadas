@@ -1,6 +1,7 @@
 #include "matrix_full_parity_engine.hpp"
 #include "ai_provider_vault.hpp"
 #include "cudoc_storage.hpp"
+#include "utf_conv.hpp"
 #include "zip_container.hpp"
 #include "../pdf/pdf_writer.hpp"
 
@@ -24,6 +25,7 @@
 #endif
 #include <windows.h>
 #include <mmdeviceapi.h>
+#include <spellcheck.h>
 #endif
 
 namespace DocStudio::ParityEngine {
@@ -237,36 +239,174 @@ std::vector<SpellSuggestion> HandwritingSpellchecker::CheckText(
     if (!isEs || recognizeEnglishAlongside) dict.insert(dict.end(), kEnLexicon.begin(), kEnLexicon.end());
     std::set<std::string> exactSet(dict.begin(), dict.end());
 
+    auto isKnownStemOrPlural = [&](const std::string& folded) -> bool {
+        if (exactSet.count(folded) > 0) return true;
+        if (folded.size() > 4u && folded.back() == 's' &&
+            exactSet.count(folded.substr(0, folded.size() - 1u)) > 0) {
+            return true;
+        }
+        if (folded.size() > 5u && folded.ends_with("es") &&
+            exactSet.count(folded.substr(0, folded.size() - 2u)) > 0) {
+            return true;
+        }
+        return false;
+    };
+
+#ifdef _WIN32
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ISpellCheckerFactory* factory = nullptr;
+    ISpellChecker* primaryChecker = nullptr;
+    ISpellChecker* secondaryChecker = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(SpellCheckerFactory), nullptr, CLSCTX_INPROC_SERVER,
+                                   __uuidof(ISpellCheckerFactory), reinterpret_cast<void**>(&factory))) && factory) {
+        const std::vector<std::wstring> primaryCandidates = isEs
+            ? std::vector<std::wstring>{ Utf8ToWide(noteLanguageCode), L"es-CR", L"es-ES", L"es-MX", L"es" }
+            : std::vector<std::wstring>{ Utf8ToWide(noteLanguageCode), L"en-US", L"en-GB", L"en" };
+        for (const auto& tag : primaryCandidates) {
+            BOOL sup = FALSE;
+            if (!tag.empty() && SUCCEEDED(factory->IsSupported(tag.c_str(), &sup)) && sup) {
+                if (SUCCEEDED(factory->CreateSpellChecker(tag.c_str(), &primaryChecker)) && primaryChecker) break;
+            }
+        }
+        if (isEs && recognizeEnglishAlongside) {
+            BOOL supEn = FALSE;
+            if (SUCCEEDED(factory->IsSupported(L"en-US", &supEn)) && supEn) {
+                factory->CreateSpellChecker(L"en-US", &secondaryChecker);
+            }
+        }
+    }
+#endif
+
     std::vector<SpellSuggestion> results;
     std::string cur;
     auto flushWord = [&]() {
-        if (cur.size() < 4u) { cur.clear(); return; }
-        const std::string low = ToLowerAscii(cur);
-        if (exactSet.count(low) == 0) {
-            std::vector<std::pair<int, std::string>> ranked;
-            for (const auto& w : dict) {
-                const int d = LevenshteinDistance(low, w);
-                if (d >= 1 && d <= 2) ranked.emplace_back(d, w);
-            }
-            if (!ranked.empty()) {
-                std::sort(ranked.begin(), ranked.end());
-                SpellSuggestion sug{};
-                sug.originalWordUtf8 = cur;
-                sug.misspelled = true;
-                for (std::size_t i = 0; i < ranked.size() && i < 3u; ++i) {
-                    sug.suggestions.push_back(ranked[i].second);
+        if (cur.empty()) return;
+        const std::string folded = FoldUtf8ForSearch(cur, false, true);
+        if (folded.size() < 4u || isKnownStemOrPlural(folded)) {
+            cur.clear();
+            return;
+        }
+
+        bool validatedByOs = false;
+        bool flaggedByOs = false;
+        std::vector<std::string> osSuggestions;
+#ifdef _WIN32
+        auto checkWithChecker = [](ISpellChecker* chk, const std::wstring& wWord, bool& outHasErr, std::vector<std::string>& outSug) -> bool {
+            if (!chk || wWord.empty()) return false;
+            IEnumSpellingError* errs = nullptr;
+            if (FAILED(chk->Check(wWord.c_str(), &errs)) || !errs) return false;
+            ISpellingError* errItem = nullptr;
+            outHasErr = (errs->Next(&errItem) == S_OK && errItem != nullptr);
+            if (errItem) errItem->Release();
+            errs->Release();
+            if (outHasErr) {
+                IEnumString* sugs = nullptr;
+                if (SUCCEEDED(chk->Suggest(wWord.c_str(), &sugs)) && sugs) {
+                    LPOLESTR sPtr = nullptr;
+                    ULONG fetched = 0;
+                    while (outSug.size() < 3u && sugs->Next(1, &sPtr, &fetched) == S_OK && fetched == 1 && sPtr) {
+                        outSug.push_back(WideToUtf8(sPtr));
+                        CoTaskMemFree(sPtr);
+                    }
+                    sugs->Release();
                 }
+            }
+            return true;
+        };
+        if (primaryChecker) {
+            const std::wstring wCur = Utf8ToWide(cur);
+            bool err1 = false;
+            if (checkWithChecker(primaryChecker, wCur, err1, osSuggestions)) {
+                if (!err1) {
+                    validatedByOs = true;
+                } else if (secondaryChecker) {
+                    bool err2 = false;
+                    std::vector<std::string> enSug;
+                    if (checkWithChecker(secondaryChecker, wCur, err2, enSug) && !err2) {
+                        validatedByOs = true;
+                    } else {
+                        flaggedByOs = true;
+                    }
+                } else {
+                    flaggedByOs = true;
+                }
+            }
+        }
+#endif
+        if (validatedByOs) {
+            cur.clear();
+            return;
+        }
+
+        std::vector<std::pair<int, std::string>> ranked;
+        for (const auto& w : dict) {
+            const int d = LevenshteinDistance(folded, w);
+            // High-precision near-miss guard: prevents 4-5 char words ("casa", "once") from falsely matching unrelated STEM terms
+            if ((folded.size() >= 6u && d == 1) || (folded.size() >= 8u && d == 2)) {
+                ranked.emplace_back(d, w);
+            }
+        }
+        std::sort(ranked.begin(), ranked.end());
+
+        if (flaggedByOs || !ranked.empty()) {
+            SpellSuggestion sug{};
+            sug.originalWordUtf8 = cur;
+            sug.misspelled = true;
+            for (const auto& s : osSuggestions) {
+                if (sug.suggestions.size() < 3u) sug.suggestions.push_back(s);
+            }
+            for (const auto& r : ranked) {
+                if (sug.suggestions.size() >= 3u) break;
+                if (std::find(sug.suggestions.begin(), sug.suggestions.end(), r.second) == sug.suggestions.end()) {
+                    sug.suggestions.push_back(r.second);
+                }
+            }
+            if (sug.suggestions.empty() && flaggedByOs) {
+                // Keep misspelled flag only when actionable suggestions exist or word is clearly non-dictionary
+                for (const auto& w : dict) {
+                    const int d = LevenshteinDistance(folded, w);
+                    if (d >= 1 && d <= 2 && sug.suggestions.size() < 3u) sug.suggestions.push_back(w);
+                }
+            }
+            if (!sug.suggestions.empty()) {
                 results.push_back(std::move(sug));
             }
         }
         cur.clear();
     };
 
-    for (char c : textUtf8) {
-        if (std::isalpha(static_cast<unsigned char>(c))) cur.push_back(c);
-        else flushWord();
+    // UTF-8 aware word tokenizer: keeps multi-byte UTF-8 letters ("física", "ecuación") intact
+    std::size_t i = 0;
+    while (i < textUtf8.size()) {
+        const unsigned char b0 = static_cast<unsigned char>(textUtf8[i]);
+        if (b0 < 0x80u) {
+            if (std::isalpha(b0) != 0) cur.push_back(static_cast<char>(b0));
+            else flushWord();
+            ++i;
+        } else {
+            std::size_t seqLen = 1u;
+            if ((b0 & 0xE0u) == 0xC0u) seqLen = 2u;
+            else if ((b0 & 0xF0u) == 0xE0u) seqLen = 3u;
+            else if ((b0 & 0xF8u) == 0xF0u) seqLen = 4u;
+            if (i + seqLen > textUtf8.size()) break;
+            const std::string cp = textUtf8.substr(i, seqLen);
+            // Common UTF-8 punctuation separators (¿, ¡, «, », —, –, …, “, ”)
+            const bool isUtf8Punct = (cp == "\xC2\xBF" || cp == "\xC2\xA1" || cp == "\xC2\xAB" || cp == "\xC2\xBB" ||
+                                      cp == "\xE2\x80\x93" || cp == "\xE2\x80\x94" || cp == "\xE2\x80\xA6" ||
+                                      cp == "\xE2\x80\x9C" || cp == "\xE2\x80\x9D");
+            if (isUtf8Punct) flushWord();
+            else cur += cp;
+            i += seqLen;
+        }
     }
     flushWord();
+
+#ifdef _WIN32
+    if (secondaryChecker) secondaryChecker->Release();
+    if (primaryChecker) primaryChecker->Release();
+    if (factory) factory->Release();
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+#endif
     return results;
 }
 
@@ -386,12 +526,48 @@ std::vector<DiarizedSpeakerTurn> DiarizeMonoPcm16MultiSpeaker(
     std::vector<DiarizedSpeakerTurn> turns;
     if (pcm.empty() || sampleRateHz == 0) return turns;
     const std::size_t frameSamples = (std::max<std::size_t>)(160u, static_cast<std::size_t>(sampleRateHz / 2u)); // 500 ms windows
-    const int kSpk = std::clamp(maxSpeakers, 2, 6);
+    const int kSpk = std::clamp(maxSpeakers, 1, 6);
 
-    struct WinFeat { std::uint64_t startMs; std::uint64_t endMs; double zcr; double rms; };
+    auto estimatePitchHz = [&](const std::int16_t* seg, std::size_t len, double fallbackZcr) -> double {
+        const std::size_t minLag = (std::max<std::size_t>)(2u, static_cast<std::size_t>(sampleRateHz / 1000u));
+        const std::size_t maxLag = (std::min<std::size_t>)(len / 2u, static_cast<std::size_t>(sampleRateHz / 70u));
+        if (maxLag <= minLag) return std::clamp(0.5 * fallbackZcr * static_cast<double>(sampleRateHz), 75.0, 900.0);
+
+        const std::size_t corrLen = (std::min<std::size_t>)(len - maxLag, static_cast<std::size_t>(sampleRateHz / 10u));
+        double e0 = 0.0;
+        for (std::size_t i = 0; i < corrLen; ++i) {
+            const double v = static_cast<double>(seg[i]);
+            e0 += v * v;
+        }
+        if (e0 < 1e-6) return 160.0;
+
+        double bestNorm = -1.0;
+        std::size_t bestLag = minLag;
+        for (std::size_t lag = minLag; lag <= maxLag; ++lag) {
+            double dot = 0.0, eL = 0.0;
+            for (std::size_t i = 0; i < corrLen; ++i) {
+                const double a = static_cast<double>(seg[i]);
+                const double b = static_cast<double>(seg[i + lag]);
+                dot += a * b;
+                eL += b * b;
+            }
+            const double norm = dot / (std::sqrt(e0 * eL) + 1e-9);
+            if (norm > bestNorm) {
+                bestNorm = norm;
+                bestLag = lag;
+            }
+        }
+        if (bestNorm >= 0.30 && bestLag > 0) {
+            return static_cast<double>(sampleRateHz) / static_cast<double>(bestLag);
+        }
+        return std::clamp(0.5 * fallbackZcr * static_cast<double>(sampleRateHz), 75.0, 900.0);
+    };
+
+    struct WinFeat { std::uint64_t startMs; std::uint64_t endMs; double zcr; double logPitch; };
     std::vector<WinFeat> active;
     for (std::size_t pos = 0; pos < pcm.size(); pos += frameSamples) {
         const std::size_t end = (std::min)(pcm.size(), pos + frameSamples);
+        const std::size_t len = end - pos;
         double sumSq = 0.0;
         int zc = 0;
         for (std::size_t i = pos; i < end; ++i) {
@@ -399,28 +575,77 @@ std::vector<DiarizedSpeakerTurn> DiarizeMonoPcm16MultiSpeaker(
             sumSq += v * v;
             if (i > pos && ((pcm[i] >= 0) != (pcm[i - 1] >= 0))) ++zc;
         }
-        const double rms = std::sqrt(sumSq / static_cast<double>(end - pos));
+        const double rms = std::sqrt(sumSq / static_cast<double>(len));
         if (rms < 0.015) continue; // Silence gate
-        const double zcr = static_cast<double>(zc) / static_cast<double>(end - pos);
+        const double zcr = static_cast<double>(zc) / static_cast<double>(len);
+        const double pitchHz = estimatePitchHz(pcm.data() + pos, len, zcr);
         active.push_back({
             static_cast<std::uint64_t>((pos * 1000ull) / sampleRateHz),
             static_cast<std::uint64_t>((end * 1000ull) / sampleRateHz),
-            zcr, rms
+            zcr,
+            std::log2((std::max)(60.0, pitchHz))
         });
     }
     if (active.empty()) return turns;
 
-    double minZcr = active[0].zcr, maxZcr = active[0].zcr;
-    for (const auto& w : active) {
-        minZcr = (std::min)(minZcr, w.zcr);
-        maxZcr = (std::max)(maxZcr, w.zcr);
+    if (active.size() >= 5u) {
+        std::vector<double> smoothed(active.size());
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            if (i == 0 || i + 1 == active.size()) {
+                smoothed[i] = active[i].logPitch;
+            } else {
+                std::vector<double> tri = { active[i - 1].logPitch, active[i].logPitch, active[i + 1].logPitch };
+                std::sort(tri.begin(), tri.end());
+                smoothed[i] = tri[1];
+            }
+        }
+        for (std::size_t i = 0; i < active.size(); ++i) active[i].logPitch = smoothed[i];
     }
-    const double span = (std::max)(1e-5, maxZcr - minZcr);
+
+    std::vector<double> sortedLog;
+    sortedLog.reserve(active.size());
+    for (const auto& w : active) sortedLog.push_back(w.logPitch);
+    std::sort(sortedLog.begin(), sortedLog.end());
+
+    std::vector<double> centroids;
+    for (double lp : sortedLog) {
+        if (centroids.empty()) {
+            centroids.push_back(lp);
+        } else if (lp - centroids.back() >= 0.32 && static_cast<int>(centroids.size()) < kSpk) {
+            centroids.push_back(lp);
+        }
+    }
+    if (centroids.size() > 1u) {
+        for (int iter = 0; iter < 10; ++iter) {
+            std::vector<double> sums(centroids.size(), 0.0);
+            std::vector<int> counts(centroids.size(), 0);
+            for (const auto& w : active) {
+                std::size_t bestC = 0;
+                double bestD = std::abs(w.logPitch - centroids[0]);
+                for (std::size_t c = 1; c < centroids.size(); ++c) {
+                    const double d = std::abs(w.logPitch - centroids[c]);
+                    if (d < bestD) { bestD = d; bestC = c; }
+                }
+                sums[bestC] += w.logPitch;
+                counts[bestC] += 1;
+            }
+            for (std::size_t c = 0; c < centroids.size(); ++c) {
+                if (counts[c] > 0) centroids[c] = sums[c] / counts[c];
+            }
+            std::sort(centroids.begin(), centroids.end());
+        }
+    }
+
     for (const auto& w : active) {
-        const int spkIdx = (span < 0.02)
-            ? 0
-            : std::clamp(static_cast<int>(std::floor(((w.zcr - minZcr) / span) * kSpk)), 0, kSpk - 1);
-        const std::string label = "Hablante " + std::to_string(spkIdx + 1);
+        std::size_t spkIdx = 0;
+        if (centroids.size() > 1u) {
+            double bestD = std::abs(w.logPitch - centroids[0]);
+            for (std::size_t c = 1; c < centroids.size(); ++c) {
+                const double d = std::abs(w.logPitch - centroids[c]);
+                if (d < bestD) { bestD = d; spkIdx = c; }
+            }
+        }
+        const std::string label = "Hablante " + std::to_string(spkIdx + 1u);
         if (!turns.empty() && turns.back().speakerLabelUtf8 == label && w.startMs <= turns.back().endMs + 600ull) {
             turns.back().endMs = w.endMs;
         } else {
@@ -691,29 +916,53 @@ bool ImportNativeCompatPackage(const std::vector<std::uint8_t>& bytes, const std
 }
 
 std::string BuildOneNoteGraphPageHtml(const DocumentModel& doc) {
+    auto escHtml = [](const std::string& s) {
+        std::string out;
+        out.reserve(s.size());
+        for (char c : s) {
+            switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&#39;"; break;
+            default: out.push_back(c); break;
+            }
+        }
+        return out;
+    };
+    const std::string safeTitle = escHtml(doc.Title().empty() ? "CuadernU" : doc.Title());
     std::ostringstream html;
-    html << "<!DOCTYPE html><html><head><title>" << (doc.Title().empty() ? "CuadernU" : doc.Title())
-         << "</title></head><body><h1>" << (doc.Title().empty() ? "CuadernU" : doc.Title()) << "</h1>";
+    html << "<!DOCTYPE html><html><head><meta charset=\"utf-8\"/><title>" << safeTitle
+         << "</title></head><body><h1>" << safeTitle << "</h1>";
     const std::string txt = CollectDocumentPlainText(doc);
     std::istringstream iss(txt);
     std::string ln;
     while (std::getline(iss, ln)) {
-        if (!ln.empty()) html << "<p>" << ln << "</p>";
+        if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+        if (!ln.empty()) html << "<p>" << escHtml(ln) << "</p>";
     }
     html << "</body></html>";
     return html.str();
 }
 
 std::string BuildOneNoteGraphEndpointUrl(const std::string& resourceKind, const std::string& idUtf8) {
+    std::string safeId;
+    safeId.reserve(idUtf8.size());
+    for (unsigned char c : idUtf8) {
+        if (std::isalnum(c) != 0 || c == '_' || c == '-' || c == '!') {
+            safeId.push_back(static_cast<char>(c));
+        }
+    }
     if (resourceKind == "notebooks") return "https://graph.microsoft.com/v1.0/me/onenote/notebooks";
-    if (resourceKind == "sections") return idUtf8.empty()
+    if (resourceKind == "sections") return safeId.empty()
         ? "https://graph.microsoft.com/v1.0/me/onenote/sections"
-        : ("https://graph.microsoft.com/v1.0/me/onenote/notebooks/" + idUtf8 + "/sections");
-    if (resourceKind == "pages") return idUtf8.empty()
+        : ("https://graph.microsoft.com/v1.0/me/onenote/notebooks/" + safeId + "/sections");
+    if (resourceKind == "pages") return safeId.empty()
         ? "https://graph.microsoft.com/v1.0/me/onenote/pages"
-        : ("https://graph.microsoft.com/v1.0/me/onenote/sections/" + idUtf8 + "/pages");
-    if (resourceKind == "page_content" && !idUtf8.empty()) {
-        return "https://graph.microsoft.com/v1.0/me/onenote/pages/" + idUtf8 + "/content";
+        : ("https://graph.microsoft.com/v1.0/me/onenote/sections/" + safeId + "/pages");
+    if (resourceKind == "page_content" && !safeId.empty()) {
+        return "https://graph.microsoft.com/v1.0/me/onenote/pages/" + safeId + "/content";
     }
     return "https://graph.microsoft.com/v1.0/me/onenote/notebooks";
 }

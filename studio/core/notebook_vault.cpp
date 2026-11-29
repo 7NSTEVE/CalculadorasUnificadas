@@ -1,6 +1,7 @@
 #include "notebook_vault.hpp"
 
 #include "cudoc_storage.hpp"
+#include "matrix_full_parity_engine.hpp"
 #include "utf_conv.hpp"
 
 #include <nlohmann/json.hpp>
@@ -53,7 +54,7 @@ std::uint32_t ComputeCrc32Bytes(const void* data, std::size_t len) noexcept {
 }
 
 fs::path ToFsPath(const std::wstring& wpath) {
-    return fs::path(WideToUtf8(wpath));
+    return fs::path(wpath);
 }
 
 bool WriteTextFileUtf8(const std::wstring& wpath, const std::string& text, std::string* outErr) {
@@ -164,30 +165,30 @@ bool NotebookVault::MovePageBetweenSections(
     std::uint64_t dstNotebookId,
     std::uint64_t dstSectionId)
 {
-    VaultPageEntry extracted{};
-    bool found = false;
-    for (auto& nb : notebooks_) {
-        for (auto& sec : nb.sections) {
-            for (std::size_t i = 0; i < sec.pages.size(); ++i) {
-                if (sec.pages[i].id == pageEntryId) {
-                    extracted = std::move(sec.pages[i]);
-                    sec.pages.erase(sec.pages.begin() + static_cast<std::ptrdiff_t>(i));
-                    found = true;
-                    break;
-                }
-            }
-            if (found) break;
-        }
-        if (found) break;
-    }
-    if (!found) return false;
-
+    // Locate destination section FIRST so a missing destination never destroys the source page
+    VaultSection* dstSec = nullptr;
     for (auto& nb : notebooks_) {
         if (nb.id != dstNotebookId) continue;
         for (auto& sec : nb.sections) {
             if (sec.id == dstSectionId) {
-                sec.pages.push_back(std::move(extracted));
-                return true;
+                dstSec = &sec;
+                break;
+            }
+        }
+        if (dstSec) break;
+    }
+    if (!dstSec) return false;
+
+    for (auto& nb : notebooks_) {
+        for (auto& sec : nb.sections) {
+            for (std::size_t i = 0; i < sec.pages.size(); ++i) {
+                if (sec.pages[i].id == pageEntryId) {
+                    if (&sec == dstSec) return true;
+                    VaultPageEntry extracted = std::move(sec.pages[i]);
+                    sec.pages.erase(sec.pages.begin() + static_cast<std::ptrdiff_t>(i));
+                    dstSec->pages.push_back(std::move(extracted));
+                    return true;
+                }
             }
         }
     }
@@ -972,6 +973,29 @@ std::uint64_t LibraryContentViewsManager::DuplicateItem(std::uint64_t itemId) {
     if (!src) return 0;
     LibraryItemRecord copy = *src;
     copy.titleUtf8 = src->titleUtf8 + " (Copia)";
+
+    // Deep-copy physical .cudoc document on disk when backed by a real file so the copy never aliases the original
+    if (!src->filePathUtf8.empty()) {
+        std::error_code ec;
+        const fs::path srcPath = fs::u8path(src->filePathUtf8);
+        if (fs::exists(srcPath, ec) && fs::is_regular_file(srcPath, ec)) {
+            const fs::path parent = srcPath.parent_path();
+            const std::wstring stemW = srcPath.stem().wstring();
+            const std::wstring extW = srcPath.extension().empty() ? L".cudoc" : srcPath.extension().wstring();
+            fs::path dstPath = parent / (stemW + L"_copia_" + std::to_wstring(nextItemId_) + extW);
+            DocumentModel srcDoc;
+            if (CudocStorage::LoadFromFile(srcPath.wstring(), srcDoc)) {
+                DocumentModel deepDoc = ParityEngine::DuplicateDocumentDeep(srcDoc, copy.titleUtf8);
+                if (CudocStorage::SaveToFile(dstPath.wstring(), deepDoc)) {
+                    const auto u8 = dstPath.u8string();
+                    copy.filePathUtf8 = std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+                }
+            } else if (fs::copy_file(srcPath, dstPath, fs::copy_options::overwrite_existing, ec)) {
+                const auto u8 = dstPath.u8string();
+                copy.filePathUtf8 = std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+            }
+        }
+    }
     return AddLibraryItem(std::move(copy));
 }
 
@@ -996,6 +1020,31 @@ std::uint64_t LibraryContentViewsManager::MergeItems(
         if (std::find(m.tagsUtf8.begin(), m.tagsUtf8.end(), t) == m.tagsUtf8.end()) {
             m.tagsUtf8.push_back(t);
         }
+    }
+
+    // Merge real .cudoc files on disk into a new physical .cudoc document when backed by real files
+    if (!a->filePathUtf8.empty() && !b->filePathUtf8.empty()) {
+        std::error_code ec;
+        const fs::path pathA = fs::u8path(a->filePathUtf8);
+        const fs::path pathB = fs::u8path(b->filePathUtf8);
+        if (fs::exists(pathA, ec) && fs::exists(pathB, ec)) {
+            DocumentModel docA, docB;
+            if (CudocStorage::LoadFromFile(pathA.wstring(), docA) &&
+                CudocStorage::LoadFromFile(pathB.wstring(), docB)) {
+                DocumentModel mergedDoc = ParityEngine::DuplicateDocumentDeep(docA, m.titleUtf8);
+                if (ParityEngine::MergeDocuments(mergedDoc, docB)) {
+                    const fs::path dstPath = pathA.parent_path() /
+                        (pathA.stem().wstring() + L"_fusionado_" + std::to_wstring(nextItemId_) + L".cudoc");
+                    if (CudocStorage::SaveToFile(dstPath.wstring(), mergedDoc)) {
+                        const auto u8 = dstPath.u8string();
+                        m.filePathUtf8 = std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+                        m.bookmarkCount = mergedDoc.Bookmarks().size();
+                    }
+                }
+            }
+        }
+    } else {
+        m.filePathUtf8.clear();
     }
     return AddLibraryItem(std::move(m));
 }

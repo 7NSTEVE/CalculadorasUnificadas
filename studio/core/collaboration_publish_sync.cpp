@@ -463,8 +463,18 @@ bool CollaborationPermissionManager::UnlockNoteWithPassphrase(const std::string&
     const auto p2 = lockPassphraseHashUtf8_.find('$', p1 + 1);
     if (p2 == std::string::npos) return false;
 
+    const std::string itersStr = lockPassphraseHashUtf8_.substr(prefix.size(), p1 - prefix.size());
     const std::string saltHex = lockPassphraseHashUtf8_.substr(p1 + 1, p2 - (p1 + 1));
     const std::string expectedHex = lockPassphraseHashUtf8_.substr(p2 + 1);
+
+    std::uint32_t parsedIters = 0;
+    try {
+        const unsigned long v = std::stoul(itersStr);
+        if (v < 10000ul || v > 5000000ul) return false;
+        parsedIters = static_cast<std::uint32_t>(v);
+    } catch (...) {
+        return false;
+    }
 
     std::vector<std::uint8_t> saltBytes;
     std::vector<std::uint8_t> expectedKey;
@@ -472,7 +482,7 @@ bool CollaborationPermissionManager::UnlockNoteWithPassphrase(const std::string&
     if (saltBytes.size() != CudocCrypto::kSaltLen || expectedKey.size() != CudocCrypto::kKeyLen) return false;
 
     std::uint8_t candidateKey[CudocCrypto::kKeyLen]{};
-    if (!CudocCrypto::DeriveKeyPbkdf2(passphraseUtf8, saltBytes.data(), saltBytes.size(), candidateKey)) {
+    if (!CudocCrypto::DeriveKeyPbkdf2(passphraseUtf8, saltBytes.data(), saltBytes.size(), candidateKey, parsedIters)) {
         return false;
     }
 
@@ -624,7 +634,7 @@ StaticPublishReport StaticSitePublisher::PublishVaultToStaticHtml(
         return rep;
     }
 
-    const fs::path outRoot(WideToUtf8(outputDir));
+    const fs::path outRoot(outputDir);
     std::error_code ec;
     fs::create_directories(outRoot, ec);
 
@@ -666,6 +676,33 @@ StaticPublishReport StaticSitePublisher::PublishVaultToStaticHtml(
         pubNotes.push_back({ &note, uniqueSlug, filename });
     }
 
+    auto sanitizePublishCss = [](const std::string& rawCss) -> std::string {
+        std::string safe;
+        safe.reserve(rawCss.size());
+        for (unsigned char ch : rawCss) {
+            if (ch != '<' && ch != '>' && ch >= 0x09u && ch != 0x7Fu) {
+                safe.push_back(static_cast<char>(ch));
+            }
+        }
+        for (const char* needle : { "javascript:", "vbscript:", "expression(", "-moz-binding", "@import" }) {
+            const std::size_t nLen = std::strlen(needle);
+            std::size_t i = 0;
+            while (i + nLen <= safe.size()) {
+                bool match = true;
+                for (std::size_t k = 0; k < nLen; ++k) {
+                    if (std::tolower(static_cast<unsigned char>(safe[i + k])) !=
+                        std::tolower(static_cast<unsigned char>(needle[k]))) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) safe.erase(i, nLen);
+                else ++i;
+            }
+        }
+        return safe;
+    };
+
     const std::string baseStyle =
         "body{font-family:system-ui,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F6F8FC;color:#181E2A;margin:0;padding:32px;line-height:1.6;}"
         ".shell{max-width:860px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:14px;padding:32px;box-shadow:0 4px 18px rgba(15,23,42,0.05);}"
@@ -678,7 +715,7 @@ StaticPublishReport StaticSitePublisher::PublishVaultToStaticHtml(
         "mark{background:#FEF08A;padding:1px 4px;border-radius:4px;}"
         ".props{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;font-size:12px;}"
         ".prop-tag{background:#F1F5F9;border:1px solid #CBD5E1;border-radius:6px;padding:3px 8px;color:#334155;}"
-        + customCssSnippetUtf8;
+        + sanitizePublishCss(customCssSnippetUtf8);
 
     std::ostringstream indexHtml;
     indexHtml << "<!DOCTYPE html>\n<html lang=\"es\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -1056,7 +1093,7 @@ bool LocalFirstSyncEngine::CreateBackupPackage(
     const std::string& optionalPassphraseUtf8,
     std::string* outErr)
 {
-    const fs::path srcRoot(WideToUtf8(sourceDir));
+    const fs::path srcRoot(sourceDir);
     if (!fs::exists(srcRoot)) {
         if (outErr) *outErr = "Directorio origen para respaldo no existe.";
         return false;
@@ -1083,7 +1120,7 @@ bool LocalFirstSyncEngine::CreateBackupPackage(
         payload = std::move(enc);
     }
 
-    return WriteFileBytes(fs::path(WideToUtf8(backupPackagePath)), payload);
+    return WriteFileBytes(fs::path(backupPackagePath), payload);
 }
 
 bool LocalFirstSyncEngine::RestoreFullBackupPackage(
@@ -1093,7 +1130,7 @@ bool LocalFirstSyncEngine::RestoreFullBackupPackage(
     std::string* outErr)
 {
     std::vector<std::uint8_t> raw;
-    if (!ReadFileBytes(fs::path(WideToUtf8(backupPackagePath)), raw)) {
+    if (!ReadFileBytes(fs::path(backupPackagePath), raw)) {
         if (outErr) *outErr = "No se pudo leer archivo de respaldo.";
         return false;
     }
@@ -1108,11 +1145,52 @@ bool LocalFirstSyncEngine::RestoreFullBackupPackage(
     ZipArchive zip;
     if (!zip.Deserialize(zipBytes.data(), zipBytes.size(), outErr)) return false;
 
-    const fs::path dstRoot(WideToUtf8(restoreTargetDir));
-    for (const auto& name : zip.ListEntries()) {
-        if (const auto* data = zip.FindEntry(name)) {
-            if (!WriteFileBytes(dstRoot / name, *data)) return false;
+    const fs::path dstRoot(restoreTargetDir);
+    std::error_code rootEc;
+    fs::create_directories(dstRoot, rootEc);
+    const fs::path canonRoot = fs::weakly_canonical(dstRoot, rootEc);
+    if (rootEc || canonRoot.empty()) {
+        if (outErr) *outErr = "Directorio destino de restauracion invalido.";
+        return false;
+    }
+
+    auto isSafeArchiveEntry = [&](const std::string& entryName, fs::path& outResolved) -> bool {
+        if (entryName.empty() || entryName.find('\0') != std::string::npos || entryName.find(':') != std::string::npos) {
+            return false;
         }
+        if (entryName.front() == '/' || entryName.front() == '\\') return false;
+        const fs::path rel = fs::u8path(entryName);
+        if (rel.is_absolute() || rel.has_root_name() || rel.has_root_directory()) return false;
+        for (const auto& part : rel) {
+            if (PathToUtf8(part) == "..") return false;
+        }
+        std::error_code ec;
+        const fs::path cand = fs::weakly_canonical(canonRoot / rel, ec);
+        if (ec || cand.empty() || cand == canonRoot) return false;
+        auto rIt = canonRoot.begin();
+        auto cIt = cand.begin();
+        for (; rIt != canonRoot.end(); ++rIt, ++cIt) {
+            if (cIt == cand.end() || *rIt != *cIt) return false;
+        }
+        outResolved = cand;
+        return true;
+    };
+
+    // Validate ALL archive entries up-front before writing anything to disk (atomic Zip-Slip guard)
+    std::vector<std::pair<fs::path, const std::vector<std::uint8_t>*>> safePlan;
+    for (const auto& name : zip.ListEntries()) {
+        fs::path resolved;
+        if (!isSafeArchiveEntry(name, resolved)) {
+            if (outErr) *outErr = "Entrada de respaldo bloqueada por seguridad (ruta fuera de destino): " + name;
+            return false;
+        }
+        if (const auto* data = zip.FindEntry(name)) {
+            safePlan.emplace_back(std::move(resolved), data);
+        }
+    }
+
+    for (const auto& item : safePlan) {
+        if (!WriteFileBytes(item.first, *item.second)) return false;
     }
     return true;
 }
@@ -1124,8 +1202,26 @@ bool LocalFirstSyncEngine::RestoreSingleNoteFromBackup(
     const std::string& optionalPassphraseUtf8,
     std::string* outErr)
 {
+    if (noteRelativePathUtf8.empty() ||
+        noteRelativePathUtf8.find('\0') != std::string::npos ||
+        noteRelativePathUtf8.find(':') != std::string::npos ||
+        noteRelativePathUtf8.front() == '/' || noteRelativePathUtf8.front() == '\\') {
+        if (outErr) *outErr = "Ruta relativa de nota invalida.";
+        return false;
+    }
+    const fs::path relCheck = fs::u8path(noteRelativePathUtf8);
+    if (relCheck.is_absolute() || relCheck.has_root_name() || relCheck.has_root_directory()) {
+        if (outErr) *outErr = "Ruta relativa de nota invalida.";
+        return false;
+    }
+    for (const auto& part : relCheck) {
+        if (PathToUtf8(part) == "..") {
+            if (outErr) *outErr = "Ruta relativa de nota invalida.";
+            return false;
+        }
+    }
     std::vector<std::uint8_t> raw;
-    if (!ReadFileBytes(fs::path(WideToUtf8(backupPackagePath)), raw)) return false;
+    if (!ReadFileBytes(fs::path(backupPackagePath), raw)) return false;
 
     std::vector<std::uint8_t> zipBytes;
     if (CudocCrypto::IsEncryptedCudocBlob(raw.data(), raw.size())) {
@@ -1142,7 +1238,7 @@ bool LocalFirstSyncEngine::RestoreSingleNoteFromBackup(
         if (outErr) *outErr = "Nota solicitada no encontrada dentro del respaldo.";
         return false;
     }
-    return WriteFileBytes(fs::path(WideToUtf8(outSingleFilePath)), *data);
+    return WriteFileBytes(fs::path(outSingleFilePath), *data);
 }
 
 } // namespace DocStudio

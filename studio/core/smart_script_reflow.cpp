@@ -210,28 +210,51 @@ std::size_t LevenshteinDist(const std::string& a, const std::string& b) {
     return dp[n];
 }
 
-// Native Windows ISpellChecker lookup with STEM lexicon fallback
+// Native Windows ISpellChecker lookup (Spanish-first, never English-only false-flagging) + STEM lexicon fallback
 bool CheckWordWithWindowsSpellChecker(const std::string& wordUtf8, std::string& outSuggestionUtf8) {
     outSuggestionUtf8.clear();
 #ifdef _WIN32
+    struct ScopedComInitSpell {
+        HRESULT hr = E_FAIL;
+        ScopedComInitSpell() noexcept { hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); }
+        ~ScopedComInitSpell() noexcept { if (SUCCEEDED(hr)) CoUninitialize(); }
+    } comGuard;
+
     Microsoft::WRL::ComPtr<ISpellCheckerFactory> factory;
     const HRESULT hrCreate = CoCreateInstance(
         __uuidof(SpellCheckerFactory), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
     if (SUCCEEDED(hrCreate) && factory) {
-        static const wchar_t* kLangs[] = { L"es-ES", L"es-CR", L"es-MX", L"en-US" };
-        Microsoft::WRL::ComPtr<ISpellChecker> checker;
-        for (const wchar_t* lang : kLangs) {
+        // Require a Spanish dictionary before letting Windows flag Spanish handwriting;
+        // never use en-US alone to flag valid Spanish words ("nota" -> "note", "clase" -> "close").
+        static const wchar_t* kEsLangs[] = { L"es-ES", L"es-CR", L"es-MX", L"es-419", L"es-CO", L"es-AR" };
+        Microsoft::WRL::ComPtr<ISpellChecker> esChecker;
+        for (const wchar_t* lang : kEsLangs) {
             BOOL supported = FALSE;
             if (SUCCEEDED(factory->IsSupported(lang, &supported)) && supported) {
-                if (SUCCEEDED(factory->CreateSpellChecker(lang, &checker)) && checker) break;
+                if (SUCCEEDED(factory->CreateSpellChecker(lang, &esChecker)) && esChecker) break;
             }
         }
-        if (checker) {
+        if (esChecker) {
             const std::wstring wWord = Utf8ToWide(wordUtf8);
             Microsoft::WRL::ComPtr<IEnumSpellingError> errs;
-            if (SUCCEEDED(checker->Check(wWord.c_str(), &errs)) && errs) {
+            if (SUCCEEDED(esChecker->Check(wWord.c_str(), &errs)) && errs) {
                 Microsoft::WRL::ComPtr<ISpellingError> err;
                 if (errs->Next(&err) == S_OK && err) {
+                    // Bilingual check: if an English dictionary accepts the word cleanly, do not flag it
+                    BOOL enSup = FALSE;
+                    if (SUCCEEDED(factory->IsSupported(L"en-US", &enSup)) && enSup) {
+                        Microsoft::WRL::ComPtr<ISpellChecker> enChecker;
+                        if (SUCCEEDED(factory->CreateSpellChecker(L"en-US", &enChecker)) && enChecker) {
+                            Microsoft::WRL::ComPtr<IEnumSpellingError> enErrs;
+                            if (SUCCEEDED(enChecker->Check(wWord.c_str(), &enErrs)) && enErrs) {
+                                Microsoft::WRL::ComPtr<ISpellingError> enErr;
+                                if (enErrs->Next(&enErr) != S_OK) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+
                     CORRECTIVE_ACTION act = CORRECTIVE_ACTION_NONE;
                     err->get_CorrectiveAction(&act);
                     if (act == CORRECTIVE_ACTION_REPLACE) {
@@ -243,7 +266,7 @@ bool CheckWordWithWindowsSpellChecker(const std::string& wordUtf8, std::string& 
                         }
                     } else if (act == CORRECTIVE_ACTION_GET_SUGGESTIONS) {
                         Microsoft::WRL::ComPtr<IEnumString> suggs;
-                        if (SUCCEEDED(checker->Suggest(wWord.c_str(), &suggs)) && suggs) {
+                        if (SUCCEEDED(esChecker->Suggest(wWord.c_str(), &suggs)) && suggs) {
                             LPOLESTR s = nullptr;
                             ULONG fetched = 0;
                             if (suggs->Next(1, &s, &fetched) == S_OK && fetched == 1 && s) {
@@ -254,32 +277,30 @@ bool CheckWordWithWindowsSpellChecker(const std::string& wordUtf8, std::string& 
                         }
                     }
                 }
-                return false; // Windows ISpellChecker confirmed the word is valid
+                return false; // Spanish ISpellChecker confirmed the word is valid
             }
         }
     }
 #endif
-    // Fallback STEM Spanish/English lexicon using edit distance <= 2 if Windows spellchecker is unavailable
+    // Fallback STEM Spanish/English lexicon (conservative length-aware edit distance + Spanish plural awareness)
     static const std::vector<std::string> kStemLexicon = {
         "f\xC3\xADsica", "c\xC3\xA1lculo", "derivada", "integral", "voltaje", "corriente", "resistencia",
-        "ecuaci\xC3\xB3n", "teorema", "matriz", "vector", "funci\xC3\xB3n", "l\xC3\xADmite", "serie",
+        "ecuaci\xC3\xB3n", "ecuaciones", "teorema", "matriz", "matrices", "vector", "vectores", "sector",
+        "funci\xC3\xB3n", "funciones", "l\xC3\xADmite", "l\xC3\xADmites", "serie", "series",
         "convergencia", "divergencia", "laplace", "fourier", "impedancia", "circuito", "qu\xC3\xADmica",
         "estequiometr\xC3\xAD""a", "mol\xC3\xA9""cula", "energ\xC3\xAD""a", "potencia", "frecuencia",
         "velocidad", "aceleraci\xC3\xB3n", "probabilidad", "estad\xC3\xADstica", "algoritmo", "geometr\xC3\xAD""a",
-        "physics", "calculus", "derivative", "integral", "voltage", "equation", "theorem", "matrix"
+        "cuaderno", "p\xC3\xA1gina", "nota", "notas", "clase", "clases", "variedades", "diferenciables",
+        "diferencial", "physics", "calculus", "derivative", "integral", "voltage", "equation", "theorem", "matrix"
     };
     const std::string low = FoldUtf8ForSearch(wordUtf8, false, true);
-    if (low.size() < 4) return false;
+    if (low.size() < 6) return false;
     std::size_t bestDist = 3;
     std::string bestMatch;
     for (const auto& cand : kStemLexicon) {
         const std::string cFold = FoldUtf8ForSearch(cand, false, true);
-        if (cFold == low) {
-            if (cand != wordUtf8) {
-                outSuggestionUtf8 = cand;
-                return true;
-            }
-            return false;
+        if (cFold == low || low == cFold + "s" || low == cFold + "es") {
+            return false; // Valid word or regular plural (never force accent-only nagging on valid folded match unless typo)
         }
         const std::size_t d = LevenshteinDist(low, cFold);
         if (d < bestDist) {
@@ -287,7 +308,7 @@ bool CheckWordWithWindowsSpellChecker(const std::string& wordUtf8, std::string& 
             bestMatch = cand;
         }
     }
-    if (!bestMatch.empty() && bestDist <= 2) {
+    if (!bestMatch.empty() && ((low.size() >= 6 && bestDist == 1) || (low.size() >= 8 && bestDist <= 2))) {
         outSuggestionUtf8 = bestMatch;
         return true;
     }
@@ -310,12 +331,36 @@ std::vector<HandwrittenWordCluster> SmartScriptReflowEngine::ClusterHandwrittenW
     }
     if (strokes.empty()) return {};
 
-    std::sort(strokes.begin(), strokes.end(), [&](const AnnotationObject* a, const AnnotationObject* b) {
+    // Phase 1: strict total order by (centerY, x, id) — guaranteed strict weak ordering
+    std::sort(strokes.begin(), strokes.end(), [](const AnnotationObject* a, const AnnotationObject* b) {
         const double cyA = a->bounds.y + a->bounds.h * 0.5;
         const double cyB = b->bounds.y + b->bounds.h * 0.5;
-        if (std::abs(cyA - cyB) > lineGapThresholdPt) return cyA < cyB;
-        return a->bounds.x < b->bounds.x;
+        if (cyA != cyB) return cyA < cyB;
+        if (a->bounds.x != b->bounds.x) return a->bounds.x < b->bounds.x;
+        return a->id < b->id;
     });
+
+    // Phase 2: partition into horizontal bands anchored at each band's top centerY, then sort strictly left-to-right
+    std::size_t lineStart = 0;
+    while (lineStart < strokes.size()) {
+        const double anchorCy = strokes[lineStart]->bounds.y + strokes[lineStart]->bounds.h * 0.5;
+        std::size_t lineEnd = lineStart + 1;
+        while (lineEnd < strokes.size()) {
+            const double cy = strokes[lineEnd]->bounds.y + strokes[lineEnd]->bounds.h * 0.5;
+            if (std::abs(cy - anchorCy) > lineGapThresholdPt) break;
+            ++lineEnd;
+        }
+        std::sort(strokes.begin() + static_cast<std::ptrdiff_t>(lineStart),
+                  strokes.begin() + static_cast<std::ptrdiff_t>(lineEnd),
+                  [](const AnnotationObject* a, const AnnotationObject* b) {
+                      if (a->bounds.x != b->bounds.x) return a->bounds.x < b->bounds.x;
+                      const double cyA = a->bounds.y + a->bounds.h * 0.5;
+                      const double cyB = b->bounds.y + b->bounds.h * 0.5;
+                      if (cyA != cyB) return cyA < cyB;
+                      return a->id < b->id;
+                  });
+        lineStart = lineEnd;
+    }
 
     std::vector<HandwrittenWordCluster> clusters;
     for (const auto* s : strokes) {
@@ -547,13 +592,21 @@ std::vector<std::uint64_t> SmartScriptReflowEngine::PasteTextAsHandwriting(
 {
     std::vector<std::uint64_t> ids;
     auto strokes = SynthesizeHandwritingStrokesFromText(textUtf8, startX, startY);
+    if (strokes.empty()) return ids;
+    const bool ownTx = !cmdStack.IsInTransaction();
+    if (ownTx) cmdStack.BeginTransaction("Pegar texto como manuscrito");
     for (auto& s : strokes) {
         s.layerId = doc.ActiveLayerId();
         if (cmdStack.Execute(doc, std::make_unique<AddObjectCommand>(target, std::move(s)))) {
             const auto& vec = ObjectsForTarget(doc, target);
             if (!vec.empty()) ids.push_back(vec.back().id);
+        } else {
+            if (ownTx) cmdStack.RollbackTransaction(doc);
+            ids.clear();
+            return ids;
         }
     }
+    if (ownTx) cmdStack.CommitTransaction(doc);
     return ids;
 }
 
@@ -589,10 +642,6 @@ bool SmartScriptReflowEngine::ApplyHandwritingSpellingCorrection(
     const auto& cl = clusters[suggestion.clusterIndex];
     if (cl.strokeIds.empty()) return false;
 
-    if (!cmdStack.Execute(doc, std::make_unique<BatchEraseObjectsCommand>(target, cl.strokeIds))) {
-        return false;
-    }
-
     auto replacementStrokes = SynthesizeHandwritingStrokesFromText(
         suggestion.correctedWordUtf8,
         cl.bounds.x,
@@ -600,10 +649,23 @@ bool SmartScriptReflowEngine::ApplyHandwritingSpellingCorrection(
         (std::max)(16.0, cl.bounds.h * 0.85),
         cl.dominantColor,
         cl.averageStrokeWidth);
+    if (replacementStrokes.empty()) return false;
     for (auto& s : replacementStrokes) {
         s.layerId = doc.ActiveLayerId();
-        cmdStack.Execute(doc, std::make_unique<AddObjectCommand>(target, std::move(s)));
     }
+
+    const bool ownTx = !cmdStack.IsInTransaction();
+    if (ownTx) cmdStack.BeginTransaction("Corregir ortografia manuscrita");
+
+    if (!cmdStack.Execute(doc, std::make_unique<BatchEraseObjectsCommand>(target, cl.strokeIds)) ||
+        !cmdStack.Execute(doc, std::make_unique<BatchAddObjectsCommand>(
+            target, std::move(replacementStrokes), "Insertar palabra manuscrita corregida")))
+    {
+        if (ownTx) cmdStack.RollbackTransaction(doc);
+        return false;
+    }
+
+    if (ownTx) cmdStack.CommitTransaction(doc);
     return true;
 }
 
@@ -614,6 +676,9 @@ std::size_t SmartScriptReflowEngine::ConvertHandwritingAndDiagramsOnDoubleTap(
 {
     const auto clusters = ClusterHandwrittenWords(doc, target);
     if (clusters.empty()) return 0;
+
+    const bool ownTx = !cmdStack.IsInTransaction();
+    if (ownTx) cmdStack.BeginTransaction("Convertir manuscrito y diagramas");
 
     std::size_t converted = 0;
     for (const auto& cl : clusters) {
@@ -635,8 +700,9 @@ std::size_t SmartScriptReflowEngine::ConvertHandwritingAndDiagramsOnDoubleTap(
                     shapeObj.bounds = snap.bounds;
                     shapeObj.inkSnapped = true;
                     shapeObj.inkPoints.clear();
-                    cmdStack.Execute(doc, std::make_unique<ModifyObjectCommand>(target, *s, std::move(shapeObj)));
-                    ++converted;
+                    if (cmdStack.Execute(doc, std::make_unique<ModifyObjectCommand>(target, *s, std::move(shapeObj)))) {
+                        ++converted;
+                    }
                     continue;
                 }
             }
@@ -660,7 +726,6 @@ std::size_t SmartScriptReflowEngine::ConvertHandwritingAndDiagramsOnDoubleTap(
         // Do NOT destroy ink strokes by substituting fake literal "Texto" if recognition failed
         if (recognizedText.empty()) continue;
 
-        cmdStack.Execute(doc, std::make_unique<BatchEraseObjectsCommand>(target, cl.strokeIds));
         AnnotationObject tb;
         tb.kind = ObjectKind::TextBox;
         tb.layerId = doc.ActiveLayerId();
@@ -668,8 +733,14 @@ std::size_t SmartScriptReflowEngine::ConvertHandwritingAndDiagramsOnDoubleTap(
         tb.strokeColor = cl.dominantColor;
         tb.fontSizePt = 13.5;
         tb.textUtf8 = recognizedText;
-        cmdStack.Execute(doc, std::make_unique<AddObjectCommand>(target, std::move(tb)));
-        ++converted;
+        if (cmdStack.Execute(doc, std::make_unique<BatchEraseObjectsCommand>(target, cl.strokeIds)) &&
+            cmdStack.Execute(doc, std::make_unique<AddObjectCommand>(target, std::move(tb)))) {
+            ++converted;
+        }
+    }
+    if (ownTx) {
+        if (converted > 0) cmdStack.CommitTransaction(doc);
+        else cmdStack.RollbackTransaction(doc);
     }
     return converted;
 }

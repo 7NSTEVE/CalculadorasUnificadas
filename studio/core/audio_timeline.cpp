@@ -190,6 +190,7 @@ void AudioTimelineSession::AppendSyntheticTone(double freqHz, std::uint64_t dura
 void AudioTimelineSession::StopRecording() {
     std::lock_guard<std::mutex> lk(audioMutex_);
     recording_ = false;
+    paused_ = false;
     cursorMs_ = 0;
 }
 
@@ -204,21 +205,17 @@ MicCaptureReport AudioTimelineSession::CaptureFromMicrophone(
     const std::size_t targetSamples = static_cast<std::size_t>((targetMs * sr) / 1000ull);
 
     StartRecording(sr);
-    if (simulateUnplug) {
-        // Simulate mid-recording hardware disconnect preserving partial audio cleanly
-        const std::size_t partialSamples = std::max<std::size_t>(sr / 10u, targetSamples / 3u);
-        std::vector<std::int16_t> partial(partialSamples, 0);
-        for (std::size_t i = 0; i < partialSamples; ++i) {
-            const double t = static_cast<double>(i) / static_cast<double>(sr);
-            partial[i] = static_cast<std::int16_t>(std::sin(kTwoPi * 320.0 * t) * 1800.0);
-        }
-        AppendSamples(partial.data(), partial.size());
+    if (simulateUnplug || simulateNoCaptureDevice_) {
+        // Honest hardware disconnect / missing mic handling: never synthesize fake 320 Hz sine waves (Rules 13 & 14)
         StopRecording();
-        rep.fallbackUsed = true;
-        rep.unplugRecovered = true;
+        rep.hardwareUsed = false;
+        rep.fallbackUsed = false;
+        rep.unplugRecovered = simulateUnplug;
         rep.capturedMs = DurationMs();
-        rep.deviceNameUtf8 = "mic_unplugged_recovery";
-        rep.statusNoteUtf8 = "Hardware disconnect handled cleanly; partial PCM preserved.";
+        rep.deviceNameUtf8 = simulateUnplug ? "mic_unplugged_recovery" : "none";
+        rep.statusNoteUtf8 = simulateUnplug
+            ? "Desconexion de microfono gestionada; no se generaron muestras sinteticas."
+            : "Sin dispositivo de captura de audio disponible.";
         return rep;
     }
 
@@ -326,21 +323,13 @@ MicCaptureReport AudioTimelineSession::CaptureFromMicrophone(
     }
 #endif
 
-    // Ensure valid non-empty PCM duration if no physical mic device is present in headless/CI env
-    if (samples_.size() < targetSamples) {
-        const std::size_t need = targetSamples - samples_.size();
-        std::vector<std::int16_t> pad(need, 0);
-        // Subtle deterministic room-floor noise/cue so WAV PCM envelope is non-degenerate
-        for (std::size_t i = 0; i < need; ++i) {
-            const double t = static_cast<double>(i) / static_cast<double>(sr);
-            pad[i] = static_cast<std::int16_t>(std::sin(kTwoPi * 261.63 * t) * 420.0);
-        }
-        AppendSamples(pad.data(), pad.size());
-        if (!rep.hardwareUsed) {
-            rep.fallbackUsed = true;
-            if (rep.deviceNameUtf8.empty()) rep.deviceNameUtf8 = "virtual_mic_fallback";
-            rep.statusNoteUtf8 = "No capture hardware active; virtual PCM fallback recorded.";
-        }
+    // Never synthesize fake 261.63 Hz tones when capture hardware is absent or unplugged (Rules 13 & 14)
+    if (!rep.hardwareUsed) {
+        rep.fallbackUsed = false;
+        if (rep.deviceNameUtf8.empty()) rep.deviceNameUtf8 = "none";
+        rep.statusNoteUtf8 = simulateUnplug
+            ? "Captura interrumpida (desconexion simulada); se conservaron unicamente las muestras reales previas."
+            : "Sin hardware de microfono activo; no se grabaron muestras sinteticas.";
     }
 
     StopRecording();
@@ -377,6 +366,7 @@ bool AudioTimelineSession::StartContinuousMicRecording(std::uint32_t sampleRateH
         samples_.clear();
         cursorMs_ = 0;
         playing_ = false;
+        paused_ = false;
         recording_ = true;
         recDeviceNameUtf8_.clear();
     }
@@ -500,6 +490,7 @@ MicCaptureReport AudioTimelineSession::StopContinuousMicRecording() {
     {
         std::lock_guard<std::mutex> lk(audioMutex_);
         recording_ = false;
+        paused_ = false;
         cursorMs_ = 0;
         rep.hardwareUsed = recHardwareUsed_.load(std::memory_order_acquire);
         rep.fallbackUsed = false; // ya no existe relleno sintético
@@ -512,6 +503,90 @@ MicCaptureReport AudioTimelineSession::StopContinuousMicRecording() {
     return rep;
 }
 
+namespace {
+
+// Pitch-preserving WSOLA (Waveform Similarity Overlap-Add) time-scaler with normalized cross-correlation
+std::vector<std::int16_t> TimeScaleMonoPcm16Wsola(
+    const std::vector<std::int16_t>& input,
+    std::uint32_t sampleRateHz,
+    double speedFactor)
+{
+    if (input.empty() || sampleRateHz == 0) return {};
+    const double speed = std::clamp(speedFactor, 0.5, 2.5);
+    if (std::abs(speed - 1.0) <= 0.01) return input;
+
+    const std::size_t winLen = (std::max<std::size_t>)(128u, (sampleRateHz * 30u) / 1000u); // 30 ms Hann window
+    const std::size_t synHop = winLen / 2u;                                                   // 50% overlap
+    const std::size_t searchTol = (std::max<std::size_t>)(32u, (sampleRateHz * 12u) / 1000u); // +-12 ms pitch search
+    if (input.size() <= winLen * 2u) {
+        const std::size_t outN = (std::max<std::size_t>)(1u, static_cast<std::size_t>(std::llround(input.size() / speed)));
+        std::vector<std::int16_t> res(outN, 0);
+        for (std::size_t i = 0; i < outN; ++i) {
+            const std::size_t si = (std::min)(input.size() - 1u, static_cast<std::size_t>(i * speed));
+            res[i] = input[si];
+        }
+        return res;
+    }
+
+    const std::size_t outLen = (std::max<std::size_t>)(winLen, static_cast<std::size_t>(std::llround(input.size() / speed)));
+    std::vector<double> accum(outLen + winLen, 0.0);
+    std::vector<double> normW(outLen + winLen, 0.0);
+    std::vector<double> hann(winLen, 0.0);
+    for (std::size_t i = 0; i < winLen; ++i) {
+        hann[i] = 0.5 * (1.0 - std::cos((2.0 * 3.14159265358979323846 * static_cast<double>(i)) / static_cast<double>(winLen - 1u)));
+    }
+
+    std::size_t prevSelectedIn = 0;
+    bool firstFrame = true;
+    for (std::size_t outPos = 0; outPos + winLen <= outLen + synHop; outPos += synHop) {
+        const double idealIn = static_cast<double>(outPos) * speed;
+        const std::size_t maxStart = input.size() - winLen;
+        const std::size_t centerIn = (std::min)(maxStart, static_cast<std::size_t>(std::llround((std::max)(0.0, idealIn))));
+        std::size_t bestIn = centerIn;
+
+        if (!firstFrame && prevSelectedIn + synHop + winLen <= input.size()) {
+            const std::size_t naturalPred = prevSelectedIn + synHop;
+            const std::size_t lo = (centerIn > searchTol) ? (centerIn - searchTol) : 0u;
+            const std::size_t hi = (std::min)(maxStart, centerIn + searchTol);
+            double bestScore = -2.0;
+            for (std::size_t cand = lo; cand <= hi; cand += 2u) {
+                double dot = 0.0, eA = 0.0, eB = 0.0;
+                for (std::size_t k = 0; k < synHop; k += 2u) {
+                    const double a = static_cast<double>(input[naturalPred + k]);
+                    const double b = static_cast<double>(input[cand + k]);
+                    dot += a * b;
+                    eA += a * a;
+                    eB += b * b;
+                }
+                const double denom = std::sqrt(eA * eB) + 1e-9;
+                const double ncc = dot / denom;
+                if (ncc > bestScore) {
+                    bestScore = ncc;
+                    bestIn = cand;
+                }
+            }
+        }
+        firstFrame = false;
+        prevSelectedIn = bestIn;
+
+        for (std::size_t k = 0; k < winLen; ++k) {
+            const double w = hann[k];
+            accum[outPos + k] += static_cast<double>(input[bestIn + k]) * w;
+            normW[outPos + k] += w;
+        }
+        if (outPos >= outLen) break;
+    }
+
+    std::vector<std::int16_t> output(outLen, 0);
+    for (std::size_t i = 0; i < outLen; ++i) {
+        const double v = (normW[i] > 1e-6) ? (accum[i] / normW[i]) : 0.0;
+        output[i] = static_cast<std::int16_t>(std::clamp(std::llround(v), -32768ll, 32767ll));
+    }
+    return output;
+}
+
+} // namespace
+
 bool AudioTimelineSession::StartAudioPlayback(std::uint64_t startCursorMs, std::string* outErr) {
     if (asyncRecording_.load(std::memory_order_acquire)) {
         StopContinuousMicRecording();
@@ -519,6 +594,8 @@ bool AudioTimelineSession::StartAudioPlayback(std::uint64_t startCursorMs, std::
     StopAudioPlayback();
     std::vector<std::int16_t> playbackSamples;
     std::uint32_t sr = 16000u;
+    double speed = 1.0;
+    std::uint64_t totalOriginalMs = 0;
     {
         std::lock_guard<std::mutex> lk(audioMutex_);
         if (samples_.empty() || sampleRateHz_ == 0) {
@@ -526,6 +603,8 @@ bool AudioTimelineSession::StartAudioPlayback(std::uint64_t startCursorMs, std::
             return false;
         }
         sr = sampleRateHz_;
+        speed = std::clamp(playbackSpeed_, 0.5, 2.5);
+        totalOriginalMs = (static_cast<std::uint64_t>(samples_.size()) * 1000ull) / sr;
         const std::size_t startIdx = (std::min)(samples_.size(),
             static_cast<std::size_t>((startCursorMs * sr) / 1000ull));
         if (startIdx >= samples_.size()) {
@@ -538,11 +617,16 @@ bool AudioTimelineSession::StartAudioPlayback(std::uint64_t startCursorMs, std::
         playing_ = true;
     }
 
+    // Apply real pitch-preserving WSOLA time-scaling when playbackSpeed_ != 1.0x
+    if (std::abs(speed - 1.0) > 0.01) {
+        playbackSamples = TimeScaleMonoPcm16Wsola(playbackSamples, sr, speed);
+    }
+
     stopPlayRequested_.store(false, std::memory_order_release);
     hwPlaybackCursorMs_.store(startCursorMs, std::memory_order_release);
     asyncPlaying_.store(true, std::memory_order_release);
 
-    playThread_ = std::thread([this, buf = std::move(playbackSamples), sr, startCursorMs]() mutable {
+    playThread_ = std::thread([this, buf = std::move(playbackSamples), sr, startCursorMs, speed, totalOriginalMs]() mutable {
         bool hwPlayed = false;
 #ifdef _WIN32
         if (waveOutGetNumDevs() > 0 && !buf.empty()) {
@@ -570,16 +654,19 @@ bool AudioTimelineSession::StartAudioPlayback(std::uint64_t startCursorMs, std::
                             mmt.wType = TIME_SAMPLES;
                             std::uint64_t curMs = startCursorMs;
                             if (waveOutGetPosition(hWaveOut, &mmt, sizeof(mmt)) == MMSYSERR_NOERROR && mmt.wType == TIME_SAMPLES) {
-                                curMs = startCursorMs + (static_cast<std::uint64_t>(mmt.u.sample) * 1000ull) / sr;
+                                const double origAdvMs = (static_cast<double>(mmt.u.sample) * 1000.0 * speed) / static_cast<double>(sr);
+                                curMs = startCursorMs + static_cast<std::uint64_t>((std::max)(0.0, std::round(origAdvMs)));
                             } else {
                                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                                     std::chrono::steady_clock::now() - t0).count();
-                                curMs = startCursorMs + static_cast<std::uint64_t>((std::max<long long>)(0, elapsed));
+                                const double origAdvMs = static_cast<double>((std::max<long long>)(0, elapsed)) * speed;
+                                curMs = startCursorMs + static_cast<std::uint64_t>(std::llround(origAdvMs));
                             }
+                            curMs = (std::min)(curMs, totalOriginalMs);
                             hwPlaybackCursorMs_.store(curMs, std::memory_order_release);
                             {
                                 std::lock_guard<std::mutex> lk(audioMutex_);
-                                cursorMs_ = (std::min)(curMs, (static_cast<std::uint64_t>(samples_.size()) * 1000ull) / sr);
+                                cursorMs_ = curMs;
                             }
                         }
                         if (stopPlayRequested_.load(std::memory_order_acquire)) {
@@ -599,7 +686,9 @@ bool AudioTimelineSession::StartAudioPlayback(std::uint64_t startCursorMs, std::
             while (!stopPlayRequested_.load(std::memory_order_acquire)) {
                 const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - t0).count());
-                const std::uint64_t curMs = startCursorMs + (std::min)(elapsed, playDurMs);
+                const std::uint64_t clampedWall = (std::min)(elapsed, playDurMs);
+                const std::uint64_t origAdvMs = static_cast<std::uint64_t>(std::llround(static_cast<double>(clampedWall) * speed));
+                const std::uint64_t curMs = (std::min)(totalOriginalMs, startCursorMs + origAdvMs);
                 hwPlaybackCursorMs_.store(curMs, std::memory_order_release);
                 {
                     std::lock_guard<std::mutex> lk(audioMutex_);
@@ -831,16 +920,17 @@ bool TryTranscribeWavViaWhisperOrSapi(
 }
 #endif
 
-// Estimates fundamental pitch frequency (Hz) via normalized autocorrelation (far more robust than raw ZCR)
+// Estimates fundamental pitch frequency (Hz) via normalized autocorrelation with periodicity confidence gating
 double EstimateAutocorrPitchHz(const std::int16_t* samples, std::size_t count, std::uint32_t sr) {
-    if (!samples || count < 64 || sr < 4000) return 180.0;
+    if (!samples || count < 64 || sr < 4000) return 0.0;
     const std::size_t win = (std::min<std::size_t>)(count, sr / 10u); // up to 100ms window
     const std::size_t minLag = (std::max<std::size_t>)(2u, sr / 650u); // 650 Hz max
     const std::size_t maxLag = (std::min<std::size_t>)(win / 2u, sr / 75u); // 75 Hz min
-    if (minLag >= maxLag) return 180.0;
+    if (minLag >= maxLag) return 0.0;
 
     double bestCorr = -1.0;
     std::size_t bestLag = minLag;
+    std::vector<double> corr(maxLag + 1u, -1.0);
     for (std::size_t lag = minLag; lag <= maxLag; ++lag) {
         double num = 0.0, denA = 0.0, denB = 0.0;
         const std::size_t lim = win - lag;
@@ -854,13 +944,35 @@ double EstimateAutocorrPitchHz(const std::int16_t* samples, std::size_t count, s
         const double denom = std::sqrt(denA * denB);
         if (denom > 1e-6) {
             const double r = num / denom;
+            corr[lag] = r;
             if (r > bestCorr) {
                 bestCorr = r;
                 bestLag = lag;
             }
         }
     }
-    return (bestLag > 0) ? (static_cast<double>(sr) / static_cast<double>(bestLag)) : 180.0;
+    if (bestCorr < 0.35 || bestLag == 0) return 0.0; // unvoiced / noise frame
+
+    // Select the FIRST local peak >= 0.88 * bestCorr after the initial zero-lag lobe
+    // to prevent subharmonic octave-halving/thirding (2*T0, 3*T0) on periodic tones.
+    bool leftZeroLobe = false;
+    const double peakThresh = bestCorr * 0.88;
+    for (std::size_t lag = minLag; lag <= maxLag; ++lag) {
+        if (!leftZeroLobe) {
+            if (corr[lag] < 0.30 || (lag > minLag && corr[lag] > corr[lag - 1])) {
+                leftZeroLobe = true;
+            }
+        }
+        if (leftZeroLobe && corr[lag] >= peakThresh) {
+            const bool gePrev = (lag == minLag) || (corr[lag] >= corr[lag - 1]);
+            const bool geNext = (lag == maxLag) || (corr[lag] >= corr[lag + 1]);
+            if (gePrev && geNext) {
+                bestLag = lag;
+                break;
+            }
+        }
+    }
+    return static_cast<double>(sr) / static_cast<double>(bestLag);
 }
 
 } // namespace
@@ -1052,11 +1164,22 @@ std::uint64_t AudioTimelineSession::DurationMs() const noexcept {
 }
 
 void AudioTimelineSession::SeekMs(std::uint64_t ms) noexcept {
-    std::lock_guard<std::mutex> lk(audioMutex_);
-    const std::uint64_t dur = (sampleRateHz_ == 0 || samples_.empty()) ? 0ull
-        : (static_cast<std::uint64_t>(samples_.size()) * 1000ull) / sampleRateHz_;
-    cursorMs_ = (std::min)(ms, dur);
-    hwPlaybackCursorMs_.store(cursorMs_, std::memory_order_release);
+    const bool wasAsyncPlaying = asyncPlaying_.load(std::memory_order_acquire);
+    if (wasAsyncPlaying) {
+        try { StopAudioPlayback(); } catch (...) {}
+    }
+    std::uint64_t targetMs = 0;
+    {
+        std::lock_guard<std::mutex> lk(audioMutex_);
+        const std::uint64_t dur = (sampleRateHz_ == 0 || samples_.empty()) ? 0ull
+            : (static_cast<std::uint64_t>(samples_.size()) * 1000ull) / sampleRateHz_;
+        cursorMs_ = (std::min)(ms, dur);
+        hwPlaybackCursorMs_.store(cursorMs_, std::memory_order_release);
+        targetMs = cursorMs_;
+    }
+    if (wasAsyncPlaying) {
+        try { StartAudioPlayback(targetMs, nullptr); } catch (...) {}
+    }
 }
 
 std::uint64_t AudioTimelineSession::AdvancePlaybackMs(std::uint64_t deltaMs) noexcept {
@@ -1067,7 +1190,9 @@ std::uint64_t AudioTimelineSession::AdvancePlaybackMs(std::uint64_t deltaMs) noe
     if (!playing_) return cursorMs_;
     const std::uint64_t dur = (sampleRateHz_ == 0 || samples_.empty()) ? 0ull
         : (static_cast<std::uint64_t>(samples_.size()) * 1000ull) / sampleRateHz_;
-    cursorMs_ += deltaMs;
+    const std::uint64_t scaledDelta = static_cast<std::uint64_t>(
+        std::llround(static_cast<double>(deltaMs) * std::clamp(playbackSpeed_, 0.5, 2.5)));
+    cursorMs_ += scaledDelta;
     if (cursorMs_ >= dur) {
         cursorMs_ = dur;
         playing_ = false;
@@ -1103,18 +1228,46 @@ void AudioTimelineSession::ResumeRecording() noexcept {
 }
 
 void AudioTimelineSession::SetPlaybackSpeed(double factor) noexcept {
+    const double clamped = std::clamp(factor, 0.5, 2.5);
+    const bool wasAsyncPlaying = asyncPlaying_.load(std::memory_order_acquire);
+    if (wasAsyncPlaying) {
+        const std::uint64_t livePos = hwPlaybackCursorMs_.load(std::memory_order_acquire);
+        try { StopAudioPlayback(); } catch (...) {}
+        {
+            std::lock_guard<std::mutex> lk(audioMutex_);
+            playbackSpeed_ = clamped;
+            cursorMs_ = livePos;
+            hwPlaybackCursorMs_.store(livePos, std::memory_order_release);
+        }
+        try { StartAudioPlayback(livePos, nullptr); } catch (...) {}
+        return;
+    }
     std::lock_guard<std::mutex> lk(audioMutex_);
-    playbackSpeed_ = std::clamp(factor, 0.5, 2.5);
+    playbackSpeed_ = clamped;
 }
 
 std::uint64_t AudioTimelineSession::SkipRelativeMs(std::int64_t deltaMs) noexcept {
-    std::lock_guard<std::mutex> lk(audioMutex_);
-    const std::int64_t dur = (sampleRateHz_ == 0 || samples_.empty()) ? 0ll
-        : static_cast<std::int64_t>((static_cast<std::uint64_t>(samples_.size()) * 1000ull) / sampleRateHz_);
-    const std::int64_t next = std::clamp<std::int64_t>(static_cast<std::int64_t>(cursorMs_) + deltaMs, 0ll, dur);
-    cursorMs_ = static_cast<std::uint64_t>(next);
-    hwPlaybackCursorMs_.store(cursorMs_, std::memory_order_release);
-    return cursorMs_;
+    const bool wasAsyncPlaying = asyncPlaying_.load(std::memory_order_acquire);
+    std::uint64_t basePos = 0;
+    if (wasAsyncPlaying) {
+        basePos = hwPlaybackCursorMs_.load(std::memory_order_acquire);
+        try { StopAudioPlayback(); } catch (...) {}
+    }
+    std::uint64_t updated = 0;
+    {
+        std::lock_guard<std::mutex> lk(audioMutex_);
+        const std::int64_t cur = wasAsyncPlaying ? static_cast<std::int64_t>(basePos) : static_cast<std::int64_t>(cursorMs_);
+        const std::int64_t dur = (sampleRateHz_ == 0 || samples_.empty()) ? 0ll
+            : static_cast<std::int64_t>((static_cast<std::uint64_t>(samples_.size()) * 1000ull) / sampleRateHz_);
+        const std::int64_t next = std::clamp<std::int64_t>(cur + deltaMs, 0ll, dur);
+        cursorMs_ = static_cast<std::uint64_t>(next);
+        hwPlaybackCursorMs_.store(cursorMs_, std::memory_order_release);
+        updated = cursorMs_;
+    }
+    if (wasAsyncPlaying) {
+        try { StartAudioPlayback(updated, nullptr); } catch (...) {}
+    }
+    return updated;
 }
 
 bool AudioTimelineSession::MergeWithTrack(const AudioTimelineSession& other) {
@@ -1174,11 +1327,12 @@ std::vector<SpeakerTranscriptSegment> AudioTimelineSession::DiarizeMultiSpeakerT
         sr = sampleRateHz_;
     }
 
-    // 1. Extract autocorrelation fundamental pitch (F0) per voiced segment
+    // 1. Extract autocorrelation fundamental pitch (F0) per voiced segment (0.0 if unvoiced)
+    std::vector<double> voicedLogPitches;
     std::vector<double> pitches;
     for (const auto& s : rawSegs) {
         if (s.isSilence) continue;
-        double f0 = 180.0;
+        double f0 = 0.0;
         if (sr > 0 && !localSamples.empty()) {
             const std::size_t i0 = (std::min)(localSamples.size() - 1, static_cast<std::size_t>((s.startMs * sr) / 1000ull));
             const std::size_t i1 = (std::min)(localSamples.size(), static_cast<std::size_t>((s.endMs * sr) / 1000ull));
@@ -1186,39 +1340,68 @@ std::vector<SpeakerTranscriptSegment> AudioTimelineSession::DiarizeMultiSpeakerT
                 f0 = EstimateAutocorrPitchHz(localSamples.data() + i0, i1 - i0, sr);
             }
         }
+        if (f0 > 0.0) voicedLogPitches.push_back(std::log2(f0));
         pitches.push_back(f0);
         SpeakerTranscriptSegment sp;
         sp.startMs = s.startMs;
         sp.endMs = s.endMs;
-        sp.pitchEstimateHz = f0;
+        sp.pitchEstimateHz = (f0 > 0.0) ? f0 : 180.0;
         sp.rmsDb = s.rmsDb;
         sp.textUtf8 = s.textUtf8;
         out.push_back(std::move(sp));
     }
     if (out.empty()) return out;
 
-    // 2. Adaptive 1D k-means (k=2) speaker clustering on F0 pitch when spread > 45 Hz
-    double minF0 = pitches.front(), maxF0 = pitches.front();
-    for (double f : pitches) { minF0 = (std::min)(minF0, f); maxF0 = (std::max)(maxF0, f); }
-    double c1 = minF0, c2 = maxF0;
-    const bool multiSpeaker = (maxF0 - minF0) >= 45.0;
-    if (multiSpeaker) {
-        for (int iter = 0; iter < 8; ++iter) {
-            double s1 = 0.0, s2 = 0.0;
-            int n1 = 0, n2 = 0;
-            for (double f : pitches) {
-                if (std::abs(f - c1) <= std::abs(f - c2)) { s1 += f; ++n1; }
-                else { s2 += f; ++n2; }
-            }
-            if (n1 > 0) c1 = s1 / n1;
-            if (n2 > 0) c2 = s2 / n2;
+    // 2. Adaptive multi-speaker clustering (k = 1..4) in log2-octave F0 space (~0.65 octave = ~8 semitones minimum separation)
+    //    Prevents normal single-speaker prosodic variation (e.g. 95..145 Hz or 175..260 Hz) from false-splitting.
+    std::vector<double> logCentroids;
+    std::sort(voicedLogPitches.begin(), voicedLogPitches.end());
+    for (double lp : voicedLogPitches) {
+        if (logCentroids.empty()) {
+            logCentroids.push_back(lp);
+        } else if (lp - logCentroids.back() >= 0.65 && logCentroids.size() < 4u) {
+            logCentroids.push_back(lp);
         }
-        if (c1 > c2) std::swap(c1, c2);
     }
-
+    if (logCentroids.empty()) {
+        logCentroids.push_back(std::log2(180.0));
+    }
+    if (logCentroids.size() > 1u) {
+        for (int iter = 0; iter < 10; ++iter) {
+            std::vector<double> sums(logCentroids.size(), 0.0);
+            std::vector<int> counts(logCentroids.size(), 0);
+            for (double f : pitches) {
+                if (f <= 0.0) continue;
+                const double lp = std::log2(f);
+                std::size_t bestC = 0;
+                double bestDist = std::abs(lp - logCentroids[0]);
+                for (std::size_t c = 1; c < logCentroids.size(); ++c) {
+                    const double d = std::abs(lp - logCentroids[c]);
+                    if (d < bestDist) { bestDist = d; bestC = c; }
+                }
+                sums[bestC] += lp;
+                counts[bestC] += 1;
+            }
+            for (std::size_t c = 0; c < logCentroids.size(); ++c) {
+                if (counts[c] > 0) logCentroids[c] = sums[c] / counts[c];
+            }
+            std::sort(logCentroids.begin(), logCentroids.end());
+        }
+    }
+    std::size_t lastAssigned = 0;
     for (std::size_t i = 0; i < out.size(); ++i) {
-        const bool isSpeaker2 = multiSpeaker && (std::abs(out[i].pitchEstimateHz - c2) < std::abs(out[i].pitchEstimateHz - c1));
-        out[i].speakerIdUtf8 = isSpeaker2 ? "Hablante 2" : "Hablante 1";
+        std::size_t speakerIdx = lastAssigned;
+        if (pitches[i] > 0.0) {
+            const double lp = std::log2(pitches[i]);
+            speakerIdx = 0;
+            double bestDist = std::abs(lp - logCentroids[0]);
+            for (std::size_t c = 1; c < logCentroids.size(); ++c) {
+                const double d = std::abs(lp - logCentroids[c]);
+                if (d < bestDist) { bestDist = d; speakerIdx = c; }
+            }
+            lastAssigned = speakerIdx;
+        }
+        out[i].speakerIdUtf8 = "Hablante " + std::to_string(speakerIdx + 1u);
         if (i < customUtterances.size() && !customUtterances[i].empty()) {
             out[i].textUtf8 = customUtterances[i];
         } else if (out[i].textUtf8.rfind("[VAD]", 0) == 0) {
@@ -1287,13 +1470,12 @@ MeetingMinutesReport AudioTimelineSession::GenerateCalendarMeetingNotesFromIcs(
     for (const auto& s : segments) {
         const std::string low = FoldUtf8ForSearch(s.textUtf8, false, true);
         if (low.find("tarea") != std::string::npos || low.find("accion") != std::string::npos ||
-            low.find("entregar") != std::string::npos || low.find("revisar") != std::string::npos) {
+            low.find("entregar") != std::string::npos || low.find("revisar") != std::string::npos ||
+            low.find("pendiente") != std::string::npos || low.find("compromiso") != std::string::npos) {
             rep.actionItemsUtf8.push_back(s.speakerIdUtf8 + " [" + std::to_string(s.startMs / 1000) + "s]: " + s.textUtf8);
         }
     }
-    if (rep.actionItemsUtf8.empty() && !segments.empty()) {
-        rep.actionItemsUtf8.push_back(segments.back().speakerIdUtf8 + ": " + segments.back().textUtf8);
-    }
+    // Never invent a fake action item from segments.back() when no real commitment/task keywords exist (Rule 14)
 
     std::ostringstream md;
     md << "# Acta de Reunion: " << rep.eventTitleUtf8 << "\n";

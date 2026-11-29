@@ -10,10 +10,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <queue>
+#include <regex>
 #include <sstream>
 #include <unordered_set>
 
@@ -511,8 +513,238 @@ std::string RichBlockDocument::ToHtml5(const std::string& cssSnippetUtf8) const 
          << "<style>body{font-family:'Segoe UI',sans-serif;max-width:860px;margin:2rem auto;padding:0 1.2rem;color:#111827;background:#FAFBFD;}"
          << "pre{background:#111827;color:#E5E7EB;padding:12px;border-radius:8px;overflow:auto;}"
          << "blockquote,.callout{border-left:3px solid #2563EB;padding:8px 14px;background:#EFF6FF;border-radius:6px;}"
-         << "mark{background:#FEF08A;padding:1px 3px;border-radius:3px;}\n"
-         << cssSnippetUtf8 << "\n</style></head>\n<body>\n";
+         << "mark{background:#FEF08A;padding:1px 3px;border-radius:3px;}\n";
+    auto sanitizeCss = [](const std::string& rawCss) -> std::string {
+        std::string safe;
+        safe.reserve(rawCss.size());
+        for (unsigned char ch : rawCss) {
+            // Valid CSS never requires '<' or '>'; stripping them prevents </style> breakout and HTML injection
+            if (ch != '<' && ch != '>' && ch >= 0x09u && ch != 0x7Fu) {
+                safe.push_back(static_cast<char>(ch));
+            }
+        }
+        auto eraseInsensitive = [&](const char* needle) {
+            const std::size_t nLen = std::strlen(needle);
+            std::size_t i = 0;
+            while (i + nLen <= safe.size()) {
+                bool match = true;
+                for (std::size_t k = 0; k < nLen; ++k) {
+                    if (std::tolower(static_cast<unsigned char>(safe[i + k])) !=
+                        std::tolower(static_cast<unsigned char>(needle[k]))) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    safe.erase(i, nLen);
+                } else {
+                    ++i;
+                }
+            }
+        };
+        eraseInsensitive("javascript:");
+        eraseInsensitive("vbscript:");
+        eraseInsensitive("expression(");
+        eraseInsensitive("-moz-binding");
+        eraseInsensitive("@import");
+        return safe;
+    };
+
+    auto sanitizeHtmlSnippet = [](const std::string& rawHtml) -> std::string {
+        static const std::unordered_set<std::string> kAllowedTags = {
+            "p", "br", "hr", "b", "strong", "i", "em", "u", "s", "mark", "code", "pre",
+            "blockquote", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6",
+            "span", "div", "table", "thead", "tbody", "tr", "th", "td",
+            "details", "summary", "sup", "sub", "kbd", "a"
+        };
+        static const std::unordered_set<std::string> kVoidTags = { "br", "hr" };
+        static const std::unordered_set<std::string> kDropContentTags = {
+            "script", "style", "iframe", "object", "embed", "applet", "svg", "math", "template", "noscript"
+        };
+
+        auto toLowerAscii = [](std::string str) {
+            for (char& ch : str) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return str;
+        };
+
+        auto decodeEntitiesForCheck = [](const std::string& val) -> std::string {
+            std::string dec;
+            dec.reserve(val.size());
+            for (std::size_t i = 0; i < val.size(); ) {
+                if (val[i] == '&') {
+                    const auto semi = val.find(';', i + 1);
+                    const std::size_t end = (semi != std::string::npos && semi - i <= 12) ? semi : std::string::npos;
+                    if (end != std::string::npos) {
+                        const std::string ent = val.substr(i + 1, end - (i + 1));
+                        unsigned long cp = 0;
+                        if (!ent.empty() && ent[0] == '#') {
+                            try {
+                                cp = (ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X'))
+                                    ? std::stoul(ent.substr(2), nullptr, 16)
+                                    : std::stoul(ent.substr(1), nullptr, 10);
+                            } catch (...) { cp = 0; }
+                            if (cp > 0 && cp < 128) dec.push_back(static_cast<char>(cp));
+                            i = end + 1;
+                            continue;
+                        }
+                        if (ent == "colon" || ent == "COLON") { dec.push_back(':'); i = end + 1; continue; }
+                        if (ent == "tab" || ent == "newline") { i = end + 1; continue; }
+                    }
+                }
+                const unsigned char ch = static_cast<unsigned char>(val[i]);
+                if (ch > 0x20u) dec.push_back(static_cast<char>(std::tolower(ch)));
+                ++i;
+            }
+            return dec;
+        };
+
+        auto isSafeHref = [&](const std::string& rawHref) -> bool {
+            const std::string dec = decodeEntitiesForCheck(rawHref);
+            if (dec.empty()) return false;
+            if (dec.front() == '#' || dec.front() == '/') return dec.rfind("//", 0) != 0;
+            const auto colon = dec.find(':');
+            if (colon == std::string::npos) return true;
+            const std::string scheme = dec.substr(0, colon);
+            return scheme == "https" || scheme == "http" || scheme == "mailto";
+        };
+
+        std::string out;
+        out.reserve(rawHtml.size());
+        const std::size_t n = rawHtml.size();
+        std::size_t i = 0;
+        while (i < n) {
+            if (rawHtml[i] != '<') {
+                const char c = rawHtml[i++];
+                if (c == '&') out += "&amp;";
+                else if (c == '>') out += "&gt;";
+                else if (c != '\0') out.push_back(c);
+                continue;
+            }
+            auto findTagCloseQuoteAware = [&](std::size_t startIdx) -> std::size_t {
+                char quote = '\0';
+                for (std::size_t k = startIdx; k < n; ++k) {
+                    const char ch = rawHtml[k];
+                    if (quote != '\0') {
+                        if (ch == quote) quote = '\0';
+                    } else if (ch == '"' || ch == '\'') {
+                        quote = ch;
+                    } else if (ch == '>') {
+                        return k;
+                    }
+                }
+                return std::string::npos;
+            };
+            const std::size_t gt = findTagCloseQuoteAware(i + 1);
+            if (gt == std::string::npos) {
+                // Unclosed '<...' tag -> drop remainder of malformed tag to prevent attribute leakage
+                out += "&lt;";
+                break;
+            }
+            std::size_t p = i + 1;
+            while (p < gt && std::isspace(static_cast<unsigned char>(rawHtml[p]))) ++p;
+            bool closing = false;
+            if (p < gt && rawHtml[p] == '/') {
+                closing = true;
+                ++p;
+                while (p < gt && std::isspace(static_cast<unsigned char>(rawHtml[p]))) ++p;
+            }
+            const std::size_t nameStart = p;
+            while (p < gt && std::isalnum(static_cast<unsigned char>(rawHtml[p]))) ++p;
+            const std::string tagName = toLowerAscii(rawHtml.substr(nameStart, p - nameStart));
+
+            if (!closing && kDropContentTags.count(tagName)) {
+                // Skip entire element body up to matching </tagName> (or end of input if unclosed!)
+                std::size_t searchPos = gt + 1;
+                std::size_t closeEnd = n;
+                while (searchPos < n) {
+                    const std::size_t nextLt = rawHtml.find('<', searchPos);
+                    if (nextLt == std::string::npos) break;
+                    std::size_t q = nextLt + 1;
+                    while (q < n && std::isspace(static_cast<unsigned char>(rawHtml[q]))) ++q;
+                    if (q < n && rawHtml[q] == '/') {
+                        ++q;
+                        while (q < n && std::isspace(static_cast<unsigned char>(rawHtml[q]))) ++q;
+                        const std::size_t cs = q;
+                        while (q < n && std::isalnum(static_cast<unsigned char>(rawHtml[q]))) ++q;
+                        if (toLowerAscii(rawHtml.substr(cs, q - cs)) == tagName) {
+                            const std::size_t cgt = rawHtml.find('>', q);
+                            closeEnd = (cgt == std::string::npos) ? n : (cgt + 1);
+                            break;
+                        }
+                    }
+                    searchPos = nextLt + 1;
+                }
+                i = closeEnd;
+                continue;
+            }
+
+            if (tagName.empty() || !kAllowedTags.count(tagName)) {
+                i = gt + 1;
+                continue;
+            }
+            if (closing) {
+                if (!kVoidTags.count(tagName)) {
+                    out += "</" + tagName + ">";
+                }
+                i = gt + 1;
+                continue;
+            }
+
+            // Parse attributes strictly for allowed tag
+            std::string safeAttrs;
+            while (p < gt) {
+                while (p < gt && (std::isspace(static_cast<unsigned char>(rawHtml[p])) || rawHtml[p] == '/')) ++p;
+                if (p >= gt) break;
+                const std::size_t aStart = p;
+                while (p < gt && (std::isalnum(static_cast<unsigned char>(rawHtml[p])) || rawHtml[p] == '-' || rawHtml[p] == '_')) ++p;
+                const std::string attrName = toLowerAscii(rawHtml.substr(aStart, p - aStart));
+                if (attrName.empty()) { ++p; continue; }
+                while (p < gt && std::isspace(static_cast<unsigned char>(rawHtml[p]))) ++p;
+                std::string attrVal;
+                bool hasVal = false;
+                if (p < gt && rawHtml[p] == '=') {
+                    hasVal = true;
+                    ++p;
+                    while (p < gt && std::isspace(static_cast<unsigned char>(rawHtml[p]))) ++p;
+                    if (p < gt && (rawHtml[p] == '"' || rawHtml[p] == '\'')) {
+                        const char q = rawHtml[p++];
+                        const std::size_t vStart = p;
+                        while (p < gt && rawHtml[p] != q) ++p;
+                        attrVal = rawHtml.substr(vStart, p - vStart);
+                        if (p < gt && rawHtml[p] == q) ++p;
+                    } else {
+                        const std::size_t vStart = p;
+                        while (p < gt && !std::isspace(static_cast<unsigned char>(rawHtml[p])) && rawHtml[p] != '/') ++p;
+                        attrVal = rawHtml.substr(vStart, p - vStart);
+                    }
+                }
+                if (attrName == "class" && hasVal) {
+                    std::string cleanCls;
+                    for (unsigned char ch : attrVal) {
+                        if (std::isalnum(ch) || ch == '-' || ch == '_' || ch == ' ') cleanCls.push_back(static_cast<char>(ch));
+                    }
+                    if (!cleanCls.empty()) safeAttrs += " class=\"" + EscapeHtml(cleanCls) + "\"";
+                } else if (attrName == "id" && hasVal) {
+                    std::string cleanId;
+                    for (unsigned char ch : attrVal) {
+                        if (std::isalnum(ch) || ch == '-' || ch == '_') cleanId.push_back(static_cast<char>(ch));
+                    }
+                    if (!cleanId.empty()) safeAttrs += " id=\"" + EscapeHtml(cleanId) + "\"";
+                } else if (tagName == "details" && attrName == "open") {
+                    safeAttrs += " open";
+                } else if (tagName == "a" && attrName == "href" && hasVal && isSafeHref(attrVal)) {
+                    safeAttrs += " href=\"" + EscapeHtml(attrVal) + "\" rel=\"noopener noreferrer\"";
+                } else if (tagName == "a" && attrName == "title" && hasVal) {
+                    safeAttrs += " title=\"" + EscapeHtml(attrVal) + "\"";
+                }
+            }
+            out += "<" + tagName + safeAttrs + ">";
+            i = gt + 1;
+        }
+        return out;
+    };
+
+    html << sanitizeCss(cssSnippetUtf8) << "\n</style></head>\n<body>\n";
 
     auto renderInline = [](const std::string& raw) -> std::string {
         std::string out = EscapeHtml(raw);
@@ -551,7 +783,7 @@ std::string RichBlockDocument::ToHtml5(const std::string& cssSnippetUtf8) const 
         case RichBlockKind::Divider: html << "<hr>\n"; break;
         case RichBlockKind::MathBlock: html << "<div class=\"math-block\">" << EscapeHtml(b.textUtf8) << "</div>\n"; break;
         case RichBlockKind::SyncedBlock: html << "<div class=\"synced-block\" data-sync-id=\"" << EscapeHtml(b.extraUtf8) << "\">" << renderInline(b.textUtf8) << "</div>\n"; break;
-        case RichBlockKind::HtmlSnippet: html << "<div class=\"html-snippet-static\">" << b.textUtf8 << "</div>\n"; break;
+        case RichBlockKind::HtmlSnippet: html << "<div class=\"html-snippet-static\">" << sanitizeHtmlSnippet(b.textUtf8) << "</div>\n"; break;
         case RichBlockKind::Paragraph:
         default: html << "<p>" << renderInline(b.textUtf8) << "</p>\n"; break;
         }

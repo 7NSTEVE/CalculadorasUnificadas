@@ -180,6 +180,7 @@ public:
     AirDropWindowsServer& operator=(const AirDropWindowsServer&) = delete;
 
     void SetAskPolicy(AskPolicyCallback cb) { askPolicy_ = std::move(cb); }
+    void SetPairingToken(std::string tokenUtf8) { pairingTokenUtf8_ = std::move(tokenUtf8); }
     void SetMdnsIdentity(std::string nodeIdHex, std::uint32_t flags = kFlagsDefault);
     AirDropMdnsRecord MdnsRecord() const;
 
@@ -204,7 +205,9 @@ private:
     std::string nodeIdHex_ = "c0a84d12ef01";
     std::uint32_t flags_ = kFlagsDefault;
     AskPolicyCallback askPolicy_;
+    std::string pairingTokenUtf8_;
     std::uint16_t port_ = 0;
+    bool boundAllInterfaces_ = false;
     bool mdnsAnnounced_ = false;
     std::uintptr_t listenSock_ = ~static_cast<std::uintptr_t>(0);
     std::atomic<bool> running_{ false };
@@ -212,7 +215,8 @@ private:
     std::thread worker_;
     mutable std::mutex filesMtx_;
     std::string lastSenderName_ = "AirDrop";
-    int approvedAskQuota_ = 0;
+    std::map<std::string, std::string> peerSenderName_;
+    std::map<std::string, int> peerApprovedAskQuota_;
     std::size_t queuedBytes_ = 0;
     std::vector<AirDropReceivedFile> receivedFiles_;
 };

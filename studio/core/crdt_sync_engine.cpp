@@ -328,11 +328,27 @@ bool CrdtNotebookReplica::ImportDeltaEnvelopeBytes(
             return false;
         }
     } else {
+        if (e2eeEnabled_) {
+            if (outErr) *outErr = "E2EE notebook rejects unencrypted plaintext CRDT delta envelope.";
+            return false;
+        }
         plain = envelopeBytes;
     }
 
     try {
         const json env = json::parse(plain.begin(), plain.end());
+        if (!env.is_object()) {
+            if (outErr) *outErr = "Invalid CRDT delta envelope root.";
+            return false;
+        }
+        const std::string envNotebookId = env.value("notebook_id", "");
+        if (envNotebookId.empty() || envNotebookId != notebookId_) {
+            if (outErr) {
+                *outErr = "CRDT delta notebook_id mismatch: expected '" + notebookId_ +
+                          "', got '" + envNotebookId + "'.";
+            }
+            return false;
+        }
         const auto ops = DeserializeOpsJson(env.value("ops", json::array()));
         const std::size_t applied = MergeRemoteOps(ops);
         if (outAppliedCount) *outAppliedCount = applied;
@@ -348,30 +364,65 @@ bool CrdtNotebookReplica::WriteDeltaToSyncFolder(const fs::path& syncDir, std::s
     fs::create_directories(syncDir, ec);
     std::vector<std::uint8_t> bytes;
     if (!ExportDeltaEnvelopeBytes({}, bytes, outErr)) return false;
-    const fs::path outPath = syncDir / (notebookId_ + "_" + replicaId_ + ".crdt");
-    std::ofstream ofs(outPath, std::ios::binary | std::ios::trunc);
-    if (!ofs) {
-        if (outErr) *outErr = "Failed to open CRDT sync delta file for write.";
-        return false;
+    const fs::path outPath = syncDir / fs::u8path(notebookId_ + "_" + replicaId_ + ".crdt");
+    const fs::path tmpPath = syncDir / fs::u8path(notebookId_ + "_" + replicaId_ + ".crdt.tmp");
+    {
+        std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+        if (!ofs) {
+            if (outErr) *outErr = "Failed to open temporary CRDT sync delta file for write.";
+            return false;
+        }
+        ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        ofs.flush();
+        if (!ofs.good()) {
+            ofs.close();
+            fs::remove(tmpPath, ec);
+            if (outErr) *outErr = "Failed to flush CRDT sync delta file.";
+            return false;
+        }
     }
-    ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    return ofs.good();
+    fs::rename(tmpPath, outPath, ec);
+    if (ec) {
+        fs::remove(outPath, ec);
+        ec.clear();
+        fs::rename(tmpPath, outPath, ec);
+        if (ec) {
+            std::error_code ec2;
+            fs::remove(tmpPath, ec2);
+            if (outErr) *outErr = "Failed to atomically replace CRDT sync delta file.";
+            return false;
+        }
+    }
+    return true;
 }
 
 std::size_t CrdtNotebookReplica::PullDeltasFromSyncFolder(const fs::path& syncDir, std::string* outErr) {
     std::size_t totalApplied = 0;
     std::error_code ec;
     if (!fs::exists(syncDir, ec)) return 0;
+    const std::string requiredPrefix = notebookId_ + "_";
+    const std::string ownFileName = notebookId_ + "_" + replicaId_ + ".crdt";
+    std::string lastErr;
     for (const auto& entry : fs::directory_iterator(syncDir, ec)) {
         if (!entry.is_regular_file()) continue;
         if (entry.path().extension() != ".crdt") continue;
+        const auto fnameU8 = entry.path().filename().u8string();
+        const std::string fname(reinterpret_cast<const char*>(fnameU8.data()), fnameU8.size());
+        if (fname == ownFileName) continue;
+        if (fname.rfind(requiredPrefix, 0) != 0) continue;
         std::ifstream ifs(entry.path(), std::ios::binary);
         if (!ifs) continue;
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
         std::size_t applied = 0;
-        if (ImportDeltaEnvelopeBytes(bytes, &applied, outErr)) {
+        std::string itemErr;
+        if (ImportDeltaEnvelopeBytes(bytes, &applied, &itemErr)) {
             totalApplied += applied;
+        } else if (!itemErr.empty()) {
+            lastErr = itemErr;
         }
+    }
+    if (totalApplied == 0 && !lastErr.empty() && outErr) {
+        *outErr = lastErr;
     }
     return totalApplied;
 }
@@ -483,6 +534,20 @@ std::string CrdtNotebookReplica::ComputeCanonicalStateHash() const {
         for (const auto& pkv : kv.second) oss << pkv.first << "=" << pkv.second << ",";
         oss << "};";
     }
+    oss << "|COMMENTS:";
+    std::map<std::string, std::vector<std::pair<HlcTimestamp, std::string>>> sortedComments(
+        commentThreads_.begin(), commentThreads_.end());
+    for (auto& kv : sortedComments) {
+        std::sort(kv.second.begin(), kv.second.end(), [](const auto& a, const auto& b) {
+            if (a.first == b.first) return a.second < b.second;
+            return a.first < b.first;
+        });
+        oss << kv.first << "[";
+        for (const auto& entry : kv.second) {
+            oss << entry.first.lamport << "@" << entry.first.replicaId << ":" << entry.second << "|";
+        }
+        oss << "];";
+    }
     return Fnv1a64Hex(oss.str());
 }
 
@@ -500,7 +565,21 @@ std::vector<CollaboratorPresence> CrdtNotebookReplica::ActivePresences() const {
 
 CloudShareLink CrdtNotebookReplica::CreateShareLink(ShareLinkScope scope, std::uint64_t expiresAtEpochSec) {
     CloudShareLink link{};
-    link.tokenId = "cushare_" + notebookId_ + "_" + std::to_string(nextLinkSeq_++);
+    std::uint8_t rnd[32]{};
+    if (!CudocCrypto::FillRandomBytes(rnd, sizeof(rnd))) {
+        // Fail closed: never mint a predictable sequential share token if OS CSPRNG fails
+        link.revoked = true;
+        return link;
+    }
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(sizeof(rnd) * 2u);
+    for (std::uint8_t b : rnd) {
+        hex.push_back(kHex[(b >> 4) & 0x0Fu]);
+        hex.push_back(kHex[b & 0x0Fu]);
+    }
+    ++nextLinkSeq_;
+    link.tokenId = "cushare_" + hex;
     link.notebookId = notebookId_;
     link.scope = scope;
     link.expiresAtEpochSec = expiresAtEpochSec;

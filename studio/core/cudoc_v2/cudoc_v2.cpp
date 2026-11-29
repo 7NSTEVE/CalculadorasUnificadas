@@ -27,6 +27,9 @@
 #endif
 #include <windows.h>
 #include <bcrypt.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace DocStudio {
@@ -1064,7 +1067,12 @@ bool WriteFullAtomicFile(const std::wstring& path, const std::vector<std::uint8_
         }
         written += did;
     }
-    FlushFileBuffers(h);
+    if (!FlushFileBuffers(h)) {
+        CloseHandle(h);
+        DeleteFileW(tmpPath.c_str());
+        if (outErr) *outErr = "Error vaciando buffers en disco para archivo .cudoc v2.";
+        return false;
+    }
     CloseHandle(h);
     if (!MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(tmpPath.c_str());
@@ -1073,12 +1081,42 @@ bool WriteFullAtomicFile(const std::wstring& path, const std::vector<std::uint8_
     }
     return true;
 #else
-    std::ofstream ofs(WideToUtf8(tmpPath), std::ios::binary | std::ios::trunc);
-    if (!ofs.is_open()) return false;
-    ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    ofs.flush();
-    ofs.close();
-    return std::rename(WideToUtf8(tmpPath).c_str(), WideToUtf8(path).c_str()) == 0;
+    const std::string tmpUtf8 = WideToUtf8(tmpPath);
+    const std::string dstUtf8 = WideToUtf8(path);
+    const int fd = ::open(tmpUtf8.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) {
+        if (outErr) *outErr = "No se pudo crear archivo temporal .cudoc v2.";
+        return false;
+    }
+    std::size_t written = 0;
+    while (written < bytes.size()) {
+        const std::size_t chunk = (std::min<std::size_t>)(bytes.size() - written, 16u * 1024u * 1024u);
+        const ssize_t did = ::write(fd, bytes.data() + written, chunk);
+        if (did <= 0) {
+            ::close(fd);
+            std::remove(tmpUtf8.c_str());
+            if (outErr) *outErr = "Error escribiendo archivo .cudoc v2.";
+            return false;
+        }
+        written += static_cast<std::size_t>(did);
+    }
+    if (::fsync(fd) != 0) {
+        ::close(fd);
+        std::remove(tmpUtf8.c_str());
+        if (outErr) *outErr = "Error fsync en archivo .cudoc v2.";
+        return false;
+    }
+    if (::close(fd) != 0) {
+        std::remove(tmpUtf8.c_str());
+        if (outErr) *outErr = "Error cerrando archivo temporal .cudoc v2.";
+        return false;
+    }
+    if (std::rename(tmpUtf8.c_str(), dstUtf8.c_str()) != 0) {
+        std::remove(tmpUtf8.c_str());
+        if (outErr) *outErr = "Error renombrando archivo .cudoc v2.";
+        return false;
+    }
+    return true;
 #endif
 }
 
@@ -1527,9 +1565,7 @@ bool CudocV2Storage::SaveIncremental(
                 }
                 off += did;
             }
-            if (writeOk) {
-                FlushFileBuffers(hFile); // Flush appended chunks + new directory BEFORE committing superblock!
-
+            if (writeOk && FlushFileBuffers(hFile)) {
                 SuperblockV2 newSb = oldSb;
                 newSb.directoryOffset = newDirOffset;
                 newSb.directoryLength = newDirBytes.size();
@@ -1541,9 +1577,9 @@ bool CudocV2Storage::SaveIncremental(
                 LARGE_INTEGER zero{};
                 DWORD sbDid = 0;
                 if (SetFilePointerEx(hFile, zero, nullptr, FILE_BEGIN) &&
-                    WriteFile(hFile, &newSb, sizeof(SuperblockV2), &sbDid, nullptr) && sbDid == sizeof(SuperblockV2))
+                    WriteFile(hFile, &newSb, sizeof(SuperblockV2), &sbDid, nullptr) && sbDid == sizeof(SuperblockV2) &&
+                    FlushFileBuffers(hFile))
                 {
-                    FlushFileBuffers(hFile);
                     CloseHandle(hFile);
                     doc.SetDirty(false);
                     if (outStats) {
@@ -1558,6 +1594,12 @@ bool CudocV2Storage::SaveIncremental(
                         outStats->elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                     }
                     return true;
+                }
+            } else {
+                LARGE_INTEGER revertPos{};
+                revertPos.QuadPart = static_cast<LONGLONG>(oldSb.contentLength);
+                if (SetFilePointerEx(hFile, revertPos, nullptr, FILE_BEGIN)) {
+                    SetEndOfFile(hFile);
                 }
             }
         }

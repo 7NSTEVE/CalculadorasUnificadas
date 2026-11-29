@@ -23,7 +23,7 @@ std::string NormalizeQueryForFts5(const std::string& raw) {
     std::vector<std::string> tokens;
     std::string cur;
     for (unsigned char ch : raw) {
-        if (std::isspace(ch) || ch == '"' || ch == '\'' || ch == '(' || ch == ')' || ch == '*' || ch == '^') {
+        if (ch < 0x20u || std::isspace(ch) || ch == '"' || ch == '\'' || ch == '(' || ch == ')' || ch == '*' || ch == '^') {
             if (!cur.empty()) {
                 tokens.push_back(std::move(cur));
                 cur.clear();

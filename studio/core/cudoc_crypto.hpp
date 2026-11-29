@@ -12,6 +12,7 @@
 
 #include "cudoc_storage.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -60,9 +61,10 @@ inline bool DeriveKeyPbkdf2(
     const std::string& passphrase,
     const std::uint8_t* salt,
     std::size_t saltLen,
-    std::uint8_t outKey[kKeyLen])
+    std::uint8_t outKey[kKeyLen],
+    std::uint32_t iterations = kPbkdf2Iters)
 {
-    if (passphrase.empty() || !salt || saltLen == 0) return false;
+    if (passphrase.empty() || !salt || saltLen == 0 || iterations < 1000u || iterations > 5000000u) return false;
 #ifdef _WIN32
     BCRYPT_ALG_HANDLE hAlg = nullptr;
     if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) {
@@ -74,7 +76,7 @@ inline bool DeriveKeyPbkdf2(
         static_cast<ULONG>(passphrase.size()),
         const_cast<PUCHAR>(salt),
         static_cast<ULONG>(saltLen),
-        kPbkdf2Iters,
+        iterations,
         outKey,
         static_cast<ULONG>(kKeyLen),
         0);
@@ -84,7 +86,7 @@ inline bool DeriveKeyPbkdf2(
     return PKCS5_PBKDF2_HMAC(
         passphrase.data(), static_cast<int>(passphrase.size()),
         salt, static_cast<int>(saltLen),
-        static_cast<int>(kPbkdf2Iters),
+        static_cast<int>(iterations),
         EVP_sha256(),
         static_cast<int>(kKeyLen),
         outKey) == 1;
@@ -305,14 +307,66 @@ inline bool SaveEncryptedCudocFile(
     std::error_code ec;
     const auto p = std::filesystem::u8path(pathUtf8);
     if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
-    std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
-    if (!ofs.is_open()) {
-        if (outErr) *outErr = "Unable to open output encrypted .cudoc: " + pathUtf8;
+#ifdef _WIN32
+    const std::wstring dstW = p.wstring();
+    const std::wstring tmpW = dstW + L".enc.tmp";
+    HANDLE h = CreateFileW(tmpW.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        if (outErr) *outErr = "Unable to open temporary encrypted .cudoc: " + pathUtf8;
         return false;
     }
-    ofs.write(reinterpret_cast<const char*>(enc.data()), static_cast<std::streamsize>(enc.size()));
-    ofs.flush();
-    return ofs.good();
+    std::size_t written = 0;
+    while (written < enc.size()) {
+        const DWORD chunk = static_cast<DWORD>((std::min<std::size_t>)(enc.size() - written, 16u * 1024u * 1024u));
+        DWORD did = 0;
+        if (!WriteFile(h, enc.data() + written, chunk, &did, nullptr) || did != chunk) {
+            CloseHandle(h);
+            DeleteFileW(tmpW.c_str());
+            if (outErr) *outErr = "Write failure on encrypted .cudoc: " + pathUtf8;
+            return false;
+        }
+        written += did;
+    }
+    if (!FlushFileBuffers(h)) {
+        CloseHandle(h);
+        DeleteFileW(tmpW.c_str());
+        if (outErr) *outErr = "Flush failure on encrypted .cudoc: " + pathUtf8;
+        return false;
+    }
+    CloseHandle(h);
+    if (!MoveFileExW(tmpW.c_str(), dstW.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmpW.c_str());
+        if (outErr) *outErr = "Atomic replace failure on encrypted .cudoc: " + pathUtf8;
+        return false;
+    }
+    return true;
+#else
+    auto tmpP = p;
+    tmpP += ".enc.tmp";
+    {
+        std::ofstream ofs(tmpP, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) {
+            if (outErr) *outErr = "Unable to open temporary encrypted .cudoc: " + pathUtf8;
+            return false;
+        }
+        ofs.write(reinterpret_cast<const char*>(enc.data()), static_cast<std::streamsize>(enc.size()));
+        ofs.flush();
+        if (!ofs.good()) {
+            ofs.close();
+            std::filesystem::remove(tmpP, ec);
+            if (outErr) *outErr = "Write failure on encrypted .cudoc: " + pathUtf8;
+            return false;
+        }
+    }
+    std::filesystem::rename(tmpP, p, ec);
+    if (ec) {
+        std::error_code ec2;
+        std::filesystem::remove(tmpP, ec2);
+        if (outErr) *outErr = "Atomic rename failure on encrypted .cudoc: " + pathUtf8;
+        return false;
+    }
+    return true;
+#endif
 }
 
 inline bool LoadEncryptedCudocFile(

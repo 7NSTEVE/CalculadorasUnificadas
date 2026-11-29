@@ -167,6 +167,7 @@ public:
     void PauseRecording() noexcept;
     void ResumeRecording() noexcept;
     bool IsPaused() const noexcept { return paused_; }
+    std::uint64_t CurrentRecordingTimestampMs() const noexcept { return DurationMs(); }
 
     void SetPlaybackSpeed(double factor) noexcept;
     double PlaybackSpeed() const noexcept { return playbackSpeed_; }

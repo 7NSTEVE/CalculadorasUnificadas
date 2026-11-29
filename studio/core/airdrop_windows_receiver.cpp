@@ -420,8 +420,8 @@ AwdlHardwareProbe ProbeAwdlHardwareStatus() {
     // action frame injection without a dedicated AWDL adapter/driver. Report honestly and offer Wi-Fi LAN + AirDrop HTTP fallback.
     out.rawAwdlInterfaceAvailable = false;
     out.diagnosticUtf8 = bt.radioPresent
-        ? "Receptor AirDrop (BLE + mDNS + HTTP bplist00/gzip/cpio) listo. Para recepcion directa sin adaptador AWDL dedicado en Windows, usa tambien el buzon Wi-Fi LAN integrado."
-        : "Receptor AirDrop (mDNS + HTTP bplist00/gzip/cpio) listo; sin radio Bluetooth activa ni interfaz AWDL en Windows (disponible buzon Wi-Fi LAN).";
+        ? "Experimental: protocolo HTTP/bplist00/cpio disponible solo en red local (radio Bluetooth detectada). Windows no dispone de interfaz AWDL 802.11 ni certificados TLS de fabricante para recepcion directa AirDrop; utiliza el buzon Wi-Fi LAN autenticado de CuadernU."
+        : "Experimental: protocolo HTTP/bplist00/cpio disponible solo en red local (sin radio Bluetooth ni interfaz AWDL 802.11 en Windows). Para transferir fotos o documentos desde otro dispositivo utiliza el buzon Wi-Fi LAN autenticado de CuadernU.";
     return out;
 }
 
@@ -961,6 +961,11 @@ bool AirDropWindowsServer::Start(std::uint16_t preferredPort, bool bindAllInterf
     }
 
     port_ = ntohs(addr.sin6_port);
+    boundAllInterfaces_ = bindAllInterfaces;
+    {
+        std::lock_guard<std::mutex> lk(filesMtx_);
+        peerApprovedAskQuota_.clear();
+    }
     listenSock_ = static_cast<std::uintptr_t>(s);
     stopReq_.store(false, std::memory_order_release);
     running_.store(true, std::memory_order_release);
@@ -1044,6 +1049,25 @@ void AirDropWindowsServer::HandleClient(std::uintptr_t clientSock) {
     DWORD rcvTo = 3000;
     ::setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&rcvTo), sizeof(rcvTo));
 
+    sockaddr_in6 peerAddr{};
+    int peerAddrLen = sizeof(peerAddr);
+    bool isLoopbackPeer = false;
+    std::string peerKey = "unknown";
+    if (::getpeername(cli, reinterpret_cast<sockaddr*>(&peerAddr), &peerAddrLen) == 0 &&
+        peerAddr.sin6_family == AF_INET6) {
+        isLoopbackPeer = (IN6_IS_ADDR_LOOPBACK(&peerAddr.sin6_addr) != 0) ||
+            (IN6_IS_ADDR_V4MAPPED(&peerAddr.sin6_addr) != 0 &&
+             peerAddr.sin6_addr.u.Byte[12] == 127u);
+        static constexpr char kHex[] = "0123456789abcdef";
+        peerKey.clear();
+        peerKey.reserve(32u);
+        for (int b = 0; b < 16; ++b) {
+            const std::uint8_t v = peerAddr.sin6_addr.u.Byte[b];
+            peerKey.push_back(kHex[(v >> 4) & 0x0Fu]);
+            peerKey.push_back(kHex[v & 0x0Fu]);
+        }
+    }
+
     std::vector<std::uint8_t> raw;
     std::uint8_t buf[8192];
     std::size_t hdrEnd = std::string::npos;
@@ -1092,6 +1116,31 @@ void AirDropWindowsServer::HandleClient(std::uintptr_t clientSock) {
     const std::string reqLine = hdrStr.substr(0, hdrStr.find("\r\n"));
     const std::span<const std::uint8_t> bodySpan(raw.data() + hdrEnd + 4u, raw.size() - (hdrEnd + 4u));
 
+    if (!pairingTokenUtf8_.empty()) {
+        const std::string hdrLow = ToLowerAscii(hdrStr);
+        const std::string keyHdr = "x-cuadernu-token:";
+        const auto tPos = hdrLow.find(keyHdr);
+        bool tokenOk = false;
+        if (tPos != std::string::npos) {
+            std::size_t vStart = tPos + keyHdr.size();
+            while (vStart < hdrStr.size() && (hdrStr[vStart] == ' ' || hdrStr[vStart] == '\t')) ++vStart;
+            std::size_t vEnd = hdrStr.find("\r\n", vStart);
+            if (vEnd == std::string::npos) vEnd = hdrStr.size();
+            const std::string candidate = hdrStr.substr(vStart, vEnd - vStart);
+            if (candidate.size() == pairingTokenUtf8_.size()) {
+                unsigned char diff = 0;
+                for (std::size_t i = 0; i < candidate.size(); ++i) {
+                    diff |= static_cast<unsigned char>(candidate[i] ^ pairingTokenUtf8_[i]);
+                }
+                tokenOk = (diff == 0);
+            }
+        }
+        if (!tokenOk) {
+            sendReply(401, "Unauthorized", "text/plain", {});
+            return;
+        }
+    }
+
     if (reqLine.rfind("POST /Discover", 0) == 0) {
         DiscoverResponse resp{};
         resp.receiverComputerName = computerName_;
@@ -1109,17 +1158,24 @@ void AirDropWindowsServer::HandleClient(std::uintptr_t clientSock) {
             sendReply(400, "Bad Request", "text/plain", {});
             return;
         }
-        const bool ok = askPolicy_ ? askPolicy_(askReq) : true;
+        // Security gate: fail-closed on non-loopback LAN sockets whenever no explicit user askPolicy_ is registered
+        const bool ok = askPolicy_ ? askPolicy_(askReq) : (!boundAllInterfaces_ && isLoopbackPeer);
         {
             std::lock_guard<std::mutex> lk(filesMtx_);
-            if (!askReq.senderComputerName.empty()) lastSenderName_ = askReq.senderComputerName;
-            if (ok && approvedAskQuota_ < 16) ++approvedAskQuota_;
+            if (ok) {
+                if (!askReq.senderComputerName.empty()) {
+                    lastSenderName_ = askReq.senderComputerName;
+                    peerSenderName_[peerKey] = askReq.senderComputerName;
+                }
+                int& peerQuota = peerApprovedAskQuota_[peerKey];
+                if (peerQuota < 16) ++peerQuota;
+            }
         }
         AskResponse resp{};
         resp.accepted = ok;
         resp.receiverComputerName = computerName_;
         resp.receiverModelName = modelName_;
-        if (!ok) resp.rejectReasonUtf8 = "Rechazado por politica del usuario.";
+        if (!ok) resp.rejectReasonUtf8 = "Rechazado por politica de seguridad del receptor.";
         sendReply(ok ? 200 : 406, ok ? "OK" : "Not Acceptable", "application/octet-stream", EncodeAskResponseBplist(resp));
         return;
     }
@@ -1127,11 +1183,12 @@ void AirDropWindowsServer::HandleClient(std::uintptr_t clientSock) {
     if (reqLine.rfind("POST /Upload", 0) == 0) {
         {
             std::lock_guard<std::mutex> lk(filesMtx_);
-            if (approvedAskQuota_ <= 0) {
+            const auto qIt = peerApprovedAskQuota_.find(peerKey);
+            if (qIt == peerApprovedAskQuota_.end() || qIt->second <= 0) {
                 sendReply(403, "Forbidden", "text/plain", {});
                 return;
             }
-            --approvedAskQuota_;
+            --(qIt->second);
         }
         std::vector<CpioEntry> entries;
         std::string err;
@@ -1153,7 +1210,8 @@ void AirDropWindowsServer::HandleClient(std::uintptr_t clientSock) {
                 AirDropReceivedFile rf{};
                 rf.relativePathUtf8 = e.relativePath;
                 rf.filenameUtf8 = BaseFilename(e.relativePath);
-                rf.senderNameUtf8 = lastSenderName_;
+                const auto sIt = peerSenderName_.find(peerKey);
+                rf.senderNameUtf8 = (sIt != peerSenderName_.end() && !sIt->second.empty()) ? sIt->second : lastSenderName_;
                 rf.sha256Hex = CudocV2Storage::ComputeSha256Hex(e.content.data(), e.content.size());
                 rf.isImage = IsImageFilename(rf.filenameUtf8);
                 queuedBytes_ += e.content.size();
