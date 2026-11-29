@@ -33,16 +33,28 @@ std::wstring Utf8ToW(std::string_view s) {
 }
 
 bool RunProcessWithTimeout(const std::wstring& cmdline, uint32_t timeout_ms) {
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hNul = CreateFileW(
+        L"NUL", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+
     STARTUPINFOW si{};
     si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.dwFlags = STARTF_USESHOWWINDOW | (hNul != INVALID_HANDLE_VALUE ? STARTF_USESTDHANDLES : 0);
     si.wShowWindow = SW_HIDE;
+    if (hNul != INVALID_HANDLE_VALUE) {
+        si.hStdInput = hNul;
+        si.hStdOutput = hNul;
+        si.hStdError = hNul;
+    }
 
     PROCESS_INFORMATION pi{};
     std::vector<wchar_t> mut(cmdline.begin(), cmdline.end());
     mut.push_back(L'\0');
 
-    // Attach to a Win32 Job Object so child process trees terminate reliably on timeout
+    // Attach to a Win32 Job Object before resuming so child process trees (e.g. pdftex) never escape
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
@@ -51,22 +63,30 @@ bool RunProcessWithTimeout(const std::wstring& cmdline, uint32_t timeout_ms) {
     }
 
     const BOOL ok = CreateProcessW(
-        nullptr, mut.data(), nullptr, nullptr, FALSE,
-        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+        nullptr, mut.data(), nullptr, nullptr,
+        hNul != INVALID_HANDLE_VALUE ? TRUE : FALSE,
+        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi);
+    if (hNul != INVALID_HANDLE_VALUE) {
+        CloseHandle(hNul);
+    }
     if (!ok) {
         if (job) CloseHandle(job);
         return false;
     }
 
     if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+
     const DWORD wait_rc = WaitForSingleObject(pi.hProcess, timeout_ms);
     DWORD exit_code = 1;
     if (wait_rc == WAIT_OBJECT_0) {
         GetExitCodeProcess(pi.hProcess, &exit_code);
     } else {
+        if (job) TerminateJobObject(job, 1);
         TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 250);
     }
-    CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     if (job) CloseHandle(job);
     return wait_rc == WAIT_OBJECT_0 && exit_code == 0;
@@ -229,30 +249,41 @@ TexSvgResult TexSvgEngine::CompileViaTexLive(std::string_view latex_code,
             res.error_utf8 = "No se pudo crear archivo temporal .tex.";
             return res;
         }
-        ofs << "\\documentclass[preview,border=4pt,varwidth]{standalone}\n"
+        // Lightweight article preamble avoids loading standalone/preview/xcolor/l3backend-dvips
+        // and avoids Ghostscript PostScript interpretation in dvisvgm (5x faster cold start).
+        ofs << "\\documentclass{article}\n"
+            << "\\pagestyle{empty}\n"
             << "\\usepackage{amsmath,amssymb,amsfonts}\n"
-            << "\\usepackage{xcolor}\n"
-            << "\\definecolor{mathCol}{RGB}{" << static_cast<int>(r) << "," << static_cast<int>(g) << "," << static_cast<int>(b) << "}\n"
-            << "\\color{mathCol}\n"
             << "\\begin{document}\n\\[\n" << body << "\n\\]\n\\end{document}\n";
     }
+
+    const uint32_t step_timeout_ms = (timeout_ms >= 2000u && timeout_ms < 12000u) ? 12000u : timeout_ms;
 
     // Strict sandbox: -no-shell-escape -interaction=nonstopmode
     const std::wstring cmd_latex = L"\"" + Utf8ToW(lbin) +
         L"\" -no-shell-escape -interaction=nonstopmode \"-output-directory=" +
         tmp_dir.wstring() + L"\" \"" + tex_p.wstring() + L"\"";
-    RunProcessWithTimeout(cmd_latex, timeout_ms);
+    const bool latex_ok = RunProcessWithTimeout(cmd_latex, step_timeout_ms);
 
-    if (fs::is_regular_file(dvi_p, ec)) {
+    if (latex_ok && fs::is_regular_file(dvi_p, ec)) {
         const std::wstring cmd_svg = L"\"" + Utf8ToW(dbin) +
-            L"\" --no-fonts --exact-bbox -o \"" + svg_p.wstring() + L"\" \"" + dvi_p.wstring() + L"\"";
-        RunProcessWithTimeout(cmd_svg, timeout_ms);
-        if (fs::is_regular_file(svg_p, ec)) {
+            L"\" --no-fonts --bbox=4pt -o \"" + svg_p.wstring() + L"\" \"" + dvi_p.wstring() + L"\"";
+        const bool svg_ok = RunProcessWithTimeout(cmd_svg, step_timeout_ms);
+        if (svg_ok && fs::is_regular_file(svg_p, ec)) {
             std::ifstream ifs(svg_p, std::ios::binary);
             std::ostringstream ss;
             ss << ifs.rdbuf();
-            res.svg_utf8 = ss.str();
-            res.ok = res.svg_utf8.contains("<svg");
+            std::string svg = ss.str();
+            const std::size_t svg_tag = svg.find("<svg ");
+            if (svg_tag != std::string::npos) {
+                const std::string color_attr =
+                    "fill='rgb(" + std::to_string(static_cast<int>(r)) + "," +
+                    std::to_string(static_cast<int>(g)) + "," +
+                    std::to_string(static_cast<int>(b)) + ")' ";
+                svg.insert(svg_tag + 5u, color_attr);
+            }
+            res.svg_utf8 = std::move(svg);
+            res.ok = res.svg_utf8.contains("<svg") && res.svg_utf8.contains("</svg>");
         }
     }
 
@@ -260,12 +291,18 @@ TexSvgResult TexSvgEngine::CompileViaTexLive(std::string_view latex_code,
         res.error_utf8 = "Compilacion TeX Live -> dvisvgm no produjo SVG valido.";
     }
 
-    // Always clean temporary files
-    fs::remove(tex_p, ec);
-    fs::remove(dvi_p, ec);
-    fs::remove(svg_p, ec);
-    fs::remove(aux_p, ec);
-    fs::remove(log_p, ec);
+    // Always clean temporary files (retry once briefly if child handle cleanup is completing)
+    auto remove_clean = [&](const fs::path& p) {
+        if (!fs::remove(p, ec) && fs::exists(p, ec)) {
+            Sleep(25);
+            fs::remove(p, ec);
+        }
+    };
+    remove_clean(tex_p);
+    remove_clean(dvi_p);
+    remove_clean(svg_p);
+    remove_clean(aux_p);
+    remove_clean(log_p);
     return res;
 #endif
 }

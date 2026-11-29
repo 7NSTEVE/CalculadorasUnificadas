@@ -203,6 +203,13 @@ bool RunProcessWithJobTimeout(
     unsigned timeoutMs,
     DWORD* outExitCode = nullptr)
 {
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hNul = CreateFileW(
+        L"NUL", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+
     HANDLE hJob = CreateJobObjectW(nullptr, nullptr);
     if (hJob) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
@@ -212,8 +219,13 @@ bool RunProcessWithJobTimeout(
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.dwFlags = STARTF_USESHOWWINDOW | (hNul != INVALID_HANDLE_VALUE ? STARTF_USESTDHANDLES : 0);
     si.wShowWindow = SW_HIDE;
+    if (hNul != INVALID_HANDLE_VALUE) {
+        si.hStdInput = hNul;
+        si.hStdOutput = hNul;
+        si.hStdError = hNul;
+    }
     PROCESS_INFORMATION pi{};
 
     const BOOL created = CreateProcessW(
@@ -221,12 +233,15 @@ bool RunProcessWithJobTimeout(
         cmdLine.data(),
         nullptr,
         nullptr,
-        FALSE,
+        hNul != INVALID_HANDLE_VALUE ? TRUE : FALSE,
         CREATE_NO_WINDOW | CREATE_SUSPENDED,
         nullptr,
         nullptr,
         &si,
         &pi);
+    if (hNul != INVALID_HANDLE_VALUE) {
+        CloseHandle(hNul);
+    }
     if (!created) {
         if (hJob) CloseHandle(hJob);
         return false;
@@ -240,7 +255,9 @@ bool RunProcessWithJobTimeout(
 
     const DWORD waitRes = WaitForSingleObject(pi.hProcess, timeoutMs);
     if (waitRes != WAIT_OBJECT_0) {
+        if (hJob) TerminateJobObject(hJob, 1);
         TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 250);
         CloseHandle(pi.hProcess);
         if (hJob) CloseHandle(hJob);
         return false;
@@ -477,9 +494,13 @@ bool TryConvertWithLibreOffice(
     const std::wstring& outPdfPath,
     Report& rep)
 {
+    // Prefer soffice.com (synchronous console wrapper) over soffice.exe (GUI stub that can return/restart before soffice.bin finishes)
     const wchar_t* kCandidates[] = {
+        L"C:\\Program Files\\LibreOffice\\program\\soffice.com",
         L"C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+        L"C:\\Program Files (x86)\\LibreOffice\\program\\soffice.com",
         L"C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
+        L"D:\\DevTools\\LibreOffice\\program\\soffice.com",
         L"D:\\DevTools\\LibreOffice\\program\\soffice.exe"
     };
     std::wstring sofficePath;
@@ -507,12 +528,17 @@ bool TryConvertWithLibreOffice(
         else profUri.push_back(ch);
     }
 
-    std::wstring cmd = L"\"" + sofficePath + L"\" --headless --norestore --nolockcheck \"-env:UserInstallation=" +
-                       profUri + L"\" --convert-to pdf --outdir \"" + loOutDir.wstring() + L"\" \"" +
-                       srcCopyPath + L"\"";
+    const std::wstring cmdBase = L"\"" + sofficePath + L"\" --headless --norestore --nolockcheck \"-env:UserInstallation=" +
+                                 profUri + L"\" --convert-to pdf --outdir \"" + loOutDir.wstring() + L"\" \"" +
+                                 srcCopyPath + L"\"";
 
-    const bool ranOk = RunProcessWithJobTimeout(cmd, timeoutMs);
+    DWORD loExit = 1;
+    bool ranOk = RunProcessWithJobTimeout(cmdBase, timeoutMs, &loExit);
     const auto expectedPdf = loOutDir / (std::filesystem::path(srcCopyPath).stem().wstring() + L".pdf");
+    // LibreOffice exit code 81 = EXITHELPER_NORMAL_RESTART after first-time UserInstallation bootstrap
+    if ((!ranOk || !std::filesystem::exists(expectedPdf, ec)) && loExit == 81) {
+        ranOk = RunProcessWithJobTimeout(cmdBase, timeoutMs, &loExit);
+    }
     bool converted = false;
     if (ranOk && std::filesystem::exists(expectedPdf, ec) && std::filesystem::file_size(expectedPdf, ec) > 64) {
         std::filesystem::copy_file(expectedPdf, outPdfPath, std::filesystem::copy_options::overwrite_existing, ec);
