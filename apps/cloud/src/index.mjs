@@ -1,6 +1,6 @@
 // CuadernU Cloud Cloudflare Worker Entrypoint (Phase 3.10)
 import { NotebookRoomDO } from "./notebook_do.mjs";
-import { renderPublicNotebookHtml } from "./public_viewer.mjs";
+import { escapeHtml, renderPublicNotebookHtml } from "./public_viewer.mjs";
 
 export { NotebookRoomDO };
 
@@ -34,7 +34,7 @@ export default {
       if (!doResp.ok) {
         const err = await doResp.json();
         return new Response(
-          `<!doctype html><html lang="es"><meta charset="utf-8"><body><p>Acceso denegado: ${err.error}</p></body></html>`,
+          `<!doctype html><html lang="es"><meta charset="utf-8"><body><p>Acceso denegado: ${escapeHtml(err.error)}</p></body></html>`,
           { status: doResp.status, headers: { "content-type": "text/html; charset=utf-8" } }
         );
       }

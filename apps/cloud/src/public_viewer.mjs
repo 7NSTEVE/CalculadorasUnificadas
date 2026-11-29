@@ -1,12 +1,13 @@
 // Read-only Public Web Viewer (Server-side exception documented in Master Plan v1.1).
 // Lives strictly on the Cloudflare Worker server — NEVER embedded in the desktop or iPad app.
 
-function escapeHtml(text) {
+export function escapeHtml(text) {
   return String(text || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 export function renderPublicNotebookHtml({ title, scope, ops }) {
